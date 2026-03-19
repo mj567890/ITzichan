@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>部门资产</h2>
+</div>
+
+<div class="action-bar">
+    <a href="/api/dept_assets/export" class="btn btn-outline">导出清单</a>
+    <button class="btn btn-warning" onclick="showDeptRepairForm()">提交报修</button>
+</div>
+
+<table class="data-table">
+    <thead>
+        <tr>
+            <th>资产编号</th>
+            <th>设备分类</th>
+            <th>品牌型号</th>
+            <th>所在位置</th>
+            <th>状态</th>
+            <th>使用人</th>
+            <th>购入日期</th>
+            <th>备注</th>
+        </tr>
+    </thead>
+    <tbody id="dept-assets-tbody">
+        <tr><td colspan="8" class="text-center">加载中...</td></tr>
+    </tbody>
+</table>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var deptAssets = [];
+
+document.addEventListener('DOMContentLoaded', loadDeptAssets);
+
+function loadDeptAssets() {
+    fetch('/api/dept_assets').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        deptAssets = list;
+        var tbody = document.getElementById('dept-assets-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center">暂无部门资产</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(a => {
+            var catName = [a.category1_name, a.category2_name].filter(Boolean).join(' / ') || '-';
+            return `<tr>
+                <td>${a.asset_code}</td>
+                <td>${catName}</td>
+                <td>${a.brand_model || '-'}</td>
+                <td>${a.location || '-'}</td>
+                <td><span class="status-tag status-${a.status}">${a.status}</span></td>
+                <td>${a.user_name || '-'}</td>
+                <td>${a.purchase_date || '-'}</td>
+                <td>${a.remarks || '-'}</td>
+            </tr>`;
+        }).join('');
+    });
+}
+
+function showDeptRepairForm() {
+    var assetOptions = deptAssets.map(a =>
+        '<option value="' + a.id + '">' + a.asset_code + ' - ' + (a.brand_model || (a.category2_name || '')) + '</option>'
+    ).join('');
+
+    var html = `
+        <form id="dept-repair-form" enctype="multipart/form-data">
+            <div class="form-group">
+                <label>选择资产 <span class="required">*</span></label>
+                <select name="asset_id" class="form-input" required>
+                    <option value="">请选择</option>${assetOptions}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>故障描述 <span class="required">*</span></label>
+                <textarea name="fault_description" class="form-input" rows="3" required placeholder="请详细描述故障现象"></textarea>
+            </div>
+            <div class="form-group">
+                <label>故障发生时间</label>
+                <input type="datetime-local" name="fault_time" class="form-input">
+            </div>
+            <div class="form-group">
+                <label>故障照片</label>
+                <input type="file" name="photo" class="form-input" accept="image/*">
+            </div>
+            <div class="form-group">
+                <label>联系电话</label>
+                <input type="text" name="contact_phone" class="form-input">
+            </div>
+            <button type="button" class="btn btn-primary" onclick="submitDeptRepair()">提交报修</button>
+        </form>
+    `;
+    openModal('部门资产报修', html);
+}
+
+function submitDeptRepair() {
+    var form = document.getElementById('dept-repair-form');
+    if (!form.asset_id.value || !form.fault_description.value.trim()) {
+        showToast('请选择资产并填写故障描述', 'error'); return;
+    }
+    var formData = new FormData();
+    formData.append('asset_id', form.asset_id.value);
+    formData.append('fault_description', form.fault_description.value);
+    formData.append('fault_time', form.fault_time.value);
+    formData.append('contact_phone', form.contact_phone.value);
+    var photoFile = form.photo.files[0];
+    if (photoFile) formData.append('photo', photoFile);
+
+    fetch('/api/dept_repair_request', { method: 'POST', body: formData })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast('报修提交成功，单号：' + res.data.repair_code); closeModal(); }
+    });
+}
+</script>
+{% endblock %}

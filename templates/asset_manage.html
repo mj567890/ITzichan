@@ -1,0 +1,641 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>资产管理</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchAssetTab('list')">资产列表</button>
+    <button class="tab-btn" onclick="switchAssetTab('requests')">变动审批</button>
+</div>
+
+<!-- 资产列表 -->
+<div id="tab-list" class="tab-content active">
+    <div class="filter-bar">
+        <select id="filter-cat1" class="form-input form-input-sm" onchange="onCat1Change()">
+            <option value="">全部大类</option>
+        </select>
+        <select id="filter-cat2" class="form-input form-input-sm" onchange="loadAssetList()">
+            <option value="">全部小类</option>
+        </select>
+        <select id="filter-dept" class="form-input form-input-sm" onchange="loadAssetList()">
+            <option value="">全部部门</option>
+        </select>
+        <select id="filter-status" class="form-input form-input-sm" onchange="loadAssetList()">
+            <option value="">全部状态</option>
+            <option value="在用">在用</option>
+            <option value="闲置">闲置</option>
+            <option value="维修中">维修中</option>
+            <option value="报废">报废</option>
+        </select>
+        <input type="text" id="filter-keyword" class="form-input form-input-sm"
+               placeholder="编号/使用人/品牌/IP/主机名" onkeyup="if(event.key==='Enter')loadAssetList()">
+        <button class="btn btn-sm btn-primary" onclick="loadAssetList()">搜索</button>
+    </div>
+
+    <div class="action-bar">
+        <button class="btn btn-primary" onclick="showAddAssetForm()">新增资产</button>
+        <label class="btn btn-success" style="cursor:pointer;">
+            批量导入 <input type="file" id="import-file" accept=".xlsx,.xls" style="display:none;" onchange="importAssets()">
+        </label>
+        <a href="/api/assets/export" class="btn btn-outline">导出Excel</a>
+        <a href="/api/assets/export_pdf" class="btn btn-outline">导出PDF</a>
+        <span style="border-left:1px solid #d9d9d9;height:24px;margin:0 8px;"></span>
+        <button class="btn btn-sm btn-warning" onclick="showBatchStatus()">批量状态变更</button>
+        <button class="btn btn-sm btn-outline" onclick="showBatchTransfer()">批量调拨</button>
+        <button class="btn btn-sm btn-danger" onclick="batchDelete()">批量删除</button>
+        <span id="batch-selected-info" style="font-size:12px;color:#999;margin-left:8px;"></span>
+    </div>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th class="col-check"><input type="checkbox" id="check-all" onchange="toggleCheckAll(this)"></th>
+                <th>资产编号</th>
+                <th>设备分类</th>
+                <th>品牌型号</th>
+                <th>所在位置</th>
+                <th>状态</th>
+                <th>使用人</th>
+                <th>所属部门</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="asset-list-tbody">
+            <tr><td colspan="9" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+    <div class="pagination" id="asset-pagination"></div>
+</div>
+
+<!-- 变动审批 -->
+<div id="tab-requests" class="tab-content" style="display:none;">
+    <div class="filter-bar">
+        <select id="cr-filter-status" class="form-input form-input-sm" onchange="loadChangeRequests()">
+            <option value="">全部状态</option>
+            <option value="待审批">待审批</option>
+            <option value="已通过">已通过</option>
+            <option value="已驳回">已驳回</option>
+        </select>
+    </div>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>资产编号</th>
+                <th>品牌型号</th>
+                <th>申请人</th>
+                <th>变动类型</th>
+                <th>接收人</th>
+                <th>调入部门</th>
+                <th>新位置</th>
+                <th>备注</th>
+                <th>状态</th>
+                <th>申请时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="cr-tbody">
+            <tr><td colspan="11" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var allCategories = [];
+var allDepartments = [];
+var allUsers = [];
+var allSuppliers = [];
+var currentPage = 1;
+
+document.addEventListener('DOMContentLoaded', function() {
+    Promise.all([
+        fetch('/api/categories').then(r => r.json()),
+        fetch('/api/departments').then(r => r.json()),
+        fetch('/api/all_users_simple').then(r => r.json()),
+        fetch('/api/suppliers/all').then(r => r.json())
+    ]).then(([catRes, deptRes, userRes, supRes]) => {
+        allCategories = catRes.data || [];
+        allDepartments = deptRes.data || [];
+        allUsers = userRes.data || [];
+        allSuppliers = supRes.data || [];
+
+        var cat1 = document.getElementById('filter-cat1');
+        allCategories.filter(c => c.parent_id === 0).forEach(c => {
+            cat1.innerHTML += '<option value="' + c.id + '">' + c.name + '</option>';
+        });
+        var deptSel = document.getElementById('filter-dept');
+        allDepartments.forEach(d => {
+            deptSel.innerHTML += '<option value="' + d.id + '">' + d.name + '</option>';
+        });
+        loadAssetList();
+    });
+});
+
+function onCat1Change() {
+    var cat1Id = document.getElementById('filter-cat1').value;
+    var cat2 = document.getElementById('filter-cat2');
+    cat2.innerHTML = '<option value="">全部小类</option>';
+    if (cat1Id) {
+        allCategories.filter(c => c.parent_id == cat1Id).forEach(c => {
+            cat2.innerHTML += '<option value="' + c.id + '">' + c.name + '</option>';
+        });
+    }
+    loadAssetList();
+}
+
+function switchAssetTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    if (tab === 'list') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-list').style.display = '';
+        loadAssetList();
+    } else {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-requests').style.display = '';
+        loadChangeRequests();
+    }
+}
+
+function catName(a) {
+    var parts = [];
+    if (a.category1_name) parts.push(a.category1_name);
+    if (a.category2_name) parts.push(a.category2_name);
+    return parts.join(' / ') || '-';
+}
+
+function loadAssetList(page) {
+    currentPage = page || 1;
+    var params = new URLSearchParams();
+    params.set('page', currentPage);
+    params.set('limit', 20);
+    var cat1 = document.getElementById('filter-cat1').value;
+    var cat2 = document.getElementById('filter-cat2').value;
+    var dept = document.getElementById('filter-dept').value;
+    var status = document.getElementById('filter-status').value;
+    var keyword = document.getElementById('filter-keyword').value;
+    if (cat2) params.set('category2_id', cat2);
+    else if (cat1) params.set('category1_id', cat1);
+    if (dept) params.set('department_id', dept);
+    if (status) params.set('status', status);
+    if (keyword) params.set('keyword', keyword);
+
+    fetch('/api/assets?' + params.toString()).then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var total = res.count || 0;
+        var tbody = document.getElementById('asset-list-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center">暂无数据</td></tr>';
+            document.getElementById('asset-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(a => `
+            <tr>
+                <td class="col-check"><input type="checkbox" class="asset-check" value="${a.id}" onchange="updateBatchInfo()"></td>
+                <td>${a.asset_code}</td>
+                <td>${catName(a)}</td>
+                <td>${a.brand_model || '-'}</td>
+                <td>${a.location || '-'}</td>
+                <td><span class="status-tag status-${a.status}">${a.status}</span></td>
+                <td>${a.user_name || '-'}</td>
+                <td>${a.dept_name || '-'}</td>
+                <td>
+                    <button class="btn btn-xs btn-primary" onclick='showEditAssetForm(${JSON.stringify(a).replace(/'/g,"&#39;")})'>编辑</button>
+                    <button class="btn btn-xs btn-outline" onclick="showTimeline(${a.id},'${a.asset_code}')">时间线</button>
+                    <button class="btn btn-xs btn-outline" onclick="window.open('/api/qrcode/label/${a.id}')">标签</button>
+                    <button class="btn btn-xs btn-danger" onclick="deleteAsset(${a.id})">删除</button>
+                </td>
+            </tr>
+        `).join('');
+        renderPagination(total, currentPage, 20, 'asset-pagination', loadAssetList);
+    });
+}
+
+function renderPagination(total, page, limit, containerId, callback) {
+    var totalPages = Math.ceil(total / limit);
+    if (totalPages <= 1) { document.getElementById(containerId).innerHTML = ''; return; }
+    var html = '<span class="page-info">共 ' + total + ' 条</span>';
+    html += '<button class="page-btn" onclick="' + callback.name + '(1)" ' + (page<=1?'disabled':'') + '>&laquo;</button>';
+    html += '<button class="page-btn" onclick="' + callback.name + '(' + (page-1) + ')" ' + (page<=1?'disabled':'') + '>&lsaquo;</button>';
+    var start = Math.max(1, page - 2);
+    var end = Math.min(totalPages, page + 2);
+    for (var i = start; i <= end; i++) {
+        html += '<button class="page-btn ' + (i===page?'active':'') + '" onclick="' + callback.name + '(' + i + ')">' + i + '</button>';
+    }
+    html += '<button class="page-btn" onclick="' + callback.name + '(' + (page+1) + ')" ' + (page>=totalPages?'disabled':'') + '>&rsaquo;</button>';
+    html += '<button class="page-btn" onclick="' + callback.name + '(' + totalPages + ')" ' + (page>=totalPages?'disabled':'') + '>&raquo;</button>';
+    document.getElementById(containerId).innerHTML = html;
+}
+
+function getCatOptions(selectedId) {
+    var html = '<option value="">请选择</option>';
+    allCategories.filter(c => c.parent_id === 0).forEach(p => {
+        var children = allCategories.filter(c => c.parent_id === p.id);
+        children.forEach(ch => {
+            html += '<option value="' + ch.id + '" ' + (ch.id == selectedId ? 'selected' : '') + '>' + p.name + ' / ' + ch.name + '</option>';
+        });
+    });
+    return html;
+}
+
+function getDeptOptions(selectedId) {
+    return '<option value="">无</option>' + allDepartments.map(d =>
+        '<option value="' + d.id + '" ' + (d.id == selectedId ? 'selected' : '') + '>' + d.name + '</option>'
+    ).join('');
+}
+
+function getUserOptions(selectedId) {
+    return '<option value="">无</option>' + allUsers.map(u =>
+        '<option value="' + u.id + '" ' + (u.id == selectedId ? 'selected' : '') + '>' + u.real_name + '(' + u.username + ')' + '</option>'
+    ).join('');
+}
+
+function getSupplierOptions(selectedId) {
+    return '<option value="">无</option>' + allSuppliers.map(s =>
+        '<option value="' + s.id + '" ' + (s.id == selectedId ? 'selected' : '') + '>' + s.name + '</option>'
+    ).join('');
+}
+
+function getCmdbSection(a) {
+    a = a || {};
+    return `
+        <div style="margin-top:12px;border-top:1px solid #e8e8e8;padding-top:12px;">
+            <div style="cursor:pointer;font-weight:bold;color:#1890ff;margin-bottom:8px;" onclick="var el=this.nextElementSibling;el.style.display=el.style.display==='none'?'':'none';this.querySelector('span').textContent=el.style.display==='none'?'&#9654;':'&#9660;'">
+                <span>&#9660;</span> CMDB 扩展信息
+            </div>
+            <div>
+                <div class="form-row">
+                    <div class="form-group"><label>序列号</label>
+                        <input type="text" name="serial_number" class="form-input" value="${a.serial_number||''}"></div>
+                    <div class="form-group"><label>主机名</label>
+                        <input type="text" name="hostname" class="form-input" value="${a.hostname||''}"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>IP地址</label>
+                        <input type="text" name="ip_address" class="form-input" value="${a.ip_address||''}"></div>
+                    <div class="form-group"><label>MAC地址</label>
+                        <input type="text" name="mac_address" class="form-input" value="${a.mac_address||''}"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>操作系统</label>
+                        <input type="text" name="os_info" class="form-input" value="${a.os_info||''}"></div>
+                    <div class="form-group"><label>CPU</label>
+                        <input type="text" name="cpu_info" class="form-input" value="${a.cpu_info||''}"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>内存</label>
+                        <input type="text" name="memory_info" class="form-input" value="${a.memory_info||''}"></div>
+                    <div class="form-group"><label>硬盘</label>
+                        <input type="text" name="disk_info" class="form-input" value="${a.disk_info||''}"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>购入价格(元)</label>
+                        <input type="number" name="purchase_price" class="form-input" step="0.01" min="0" value="${a.purchase_price||0}"></div>
+                    <div class="form-group"><label>供应商</label>
+                        <select name="supplier_id" class="form-input">${getSupplierOptions(a.supplier_id)}</select></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>使用年限</label>
+                        <input type="number" name="useful_life_years" class="form-input" min="1" value="${a.useful_life_years||''}"></div>
+                    <div class="form-group"><label>残值率</label>
+                        <input type="number" name="residual_rate" class="form-input" step="0.01" min="0" max="1" value="${a.residual_rate||0.05}"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>折旧方法</label>
+                        <select name="depreciation_method" class="form-input">
+                            <option ${(a.depreciation_method||'直线法')==='直线法'?'selected':''}>直线法</option>
+                            <option ${a.depreciation_method==='年数总和法'?'selected':''}>年数总和法</option>
+                        </select></div>
+                    <div class="form-group"><label>折旧起始日</label>
+                        <input type="date" name="depreciation_start_date" class="form-input" value="${a.depreciation_start_date||''}"></div>
+                </div>
+            </div>
+        </div>`;
+}
+
+function showAddAssetForm() {
+    var html = `
+        <form id="asset-form">
+            <div class="form-row">
+                <div class="form-group"><label>资产编号 <span class="required">*</span></label>
+                    <input type="text" name="asset_code" class="form-input" required></div>
+                <div class="form-group"><label>设备分类 <span class="required">*</span></label>
+                    <select name="category_id" class="form-input" required>${getCatOptions()}</select></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>品牌型号</label>
+                    <input type="text" name="brand_model" class="form-input"></div>
+                <div class="form-group"><label>所在位置</label>
+                    <input type="text" name="location" class="form-input"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>状态</label>
+                    <select name="status" class="form-input">
+                        <option value="在用">在用</option><option value="闲置">闲置</option>
+                        <option value="维修中">维修中</option><option value="报废">报废</option>
+                    </select></div>
+                <div class="form-group"><label>购入日期</label>
+                    <input type="date" name="purchase_date" class="form-input"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>保修到期</label>
+                    <input type="date" name="warranty_expire_date" class="form-input"></div>
+                <div class="form-group"><label>预计淘汰</label>
+                    <input type="date" name="expected_retire_date" class="form-input"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>使用人</label>
+                    <select name="user_id" class="form-input">${getUserOptions()}</select></div>
+                <div class="form-group"><label>所属部门</label>
+                    <select name="department_id" class="form-input">${getDeptOptions()}</select></div>
+            </div>
+            <div class="form-group"><label>备注</label>
+                <textarea name="remarks" class="form-input" rows="2"></textarea></div>
+            ${getCmdbSection()}
+            <button type="button" class="btn btn-primary" onclick="submitAssetForm('/api/assets','POST')">添加</button>
+        </form>
+    `;
+    openModal('新增资产', html);
+}
+
+function showEditAssetForm(a) {
+    var html = `
+        <form id="asset-form">
+            <input type="hidden" name="aid" value="${a.id}">
+            <div class="form-row">
+                <div class="form-group"><label>资产编号</label>
+                    <input type="text" name="asset_code" class="form-input" value="${a.asset_code}"></div>
+                <div class="form-group"><label>设备分类</label>
+                    <select name="category_id" class="form-input">${getCatOptions(a.category_id)}</select></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>品牌型号</label>
+                    <input type="text" name="brand_model" class="form-input" value="${a.brand_model||''}"></div>
+                <div class="form-group"><label>所在位置</label>
+                    <input type="text" name="location" class="form-input" value="${a.location||''}"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>状态</label>
+                    <select name="status" class="form-input">
+                        <option ${a.status==='在用'?'selected':''}>在用</option>
+                        <option ${a.status==='闲置'?'selected':''}>闲置</option>
+                        <option ${a.status==='维修中'?'selected':''}>维修中</option>
+                        <option ${a.status==='报废'?'selected':''}>报废</option>
+                    </select></div>
+                <div class="form-group"><label>购入日期</label>
+                    <input type="date" name="purchase_date" class="form-input" value="${a.purchase_date||''}"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>保修到期</label>
+                    <input type="date" name="warranty_expire_date" class="form-input" value="${a.warranty_expire_date||''}"></div>
+                <div class="form-group"><label>预计淘汰</label>
+                    <input type="date" name="expected_retire_date" class="form-input" value="${a.expected_retire_date||''}"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>使用人</label>
+                    <select name="user_id" class="form-input">${getUserOptions(a.user_id)}</select></div>
+                <div class="form-group"><label>所属部门</label>
+                    <select name="department_id" class="form-input">${getDeptOptions(a.department_id)}</select></div>
+            </div>
+            <div class="form-group"><label>备注</label>
+                <textarea name="remarks" class="form-input" rows="2">${a.remarks||''}</textarea></div>
+            ${getCmdbSection(a)}
+            <button type="button" class="btn btn-primary" onclick="submitAssetForm('/api/assets/${a.id}','PUT')">保存</button>
+        </form>
+    `;
+    openModal('编辑资产', html);
+}
+
+function submitAssetForm(url, method) {
+    var form = document.getElementById('asset-form');
+    var data = {
+        asset_code: form.asset_code.value,
+        category_id: form.category_id.value || null,
+        brand_model: form.brand_model.value,
+        location: form.location.value,
+        status: form.status.value,
+        purchase_date: form.purchase_date.value,
+        warranty_expire_date: form.warranty_expire_date.value,
+        expected_retire_date: form.expected_retire_date.value,
+        user_id: form.user_id.value || null,
+        department_id: form.department_id.value || null,
+        remarks: form.remarks.value,
+        serial_number: form.serial_number.value,
+        hostname: form.hostname.value,
+        ip_address: form.ip_address.value,
+        mac_address: form.mac_address.value,
+        os_info: form.os_info.value,
+        cpu_info: form.cpu_info.value,
+        memory_info: form.memory_info.value,
+        disk_info: form.disk_info.value,
+        purchase_price: parseFloat(form.purchase_price.value) || 0,
+        supplier_id: form.supplier_id.value || null,
+        useful_life_years: parseInt(form.useful_life_years.value) || null,
+        residual_rate: parseFloat(form.residual_rate.value) || 0.05,
+        depreciation_method: form.depreciation_method.value,
+        depreciation_start_date: form.depreciation_start_date.value
+    };
+    fetch(url, {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadAssetList(); }
+    });
+}
+
+function deleteAsset(id) {
+    if (!confirm('确定要删除该资产吗？此操作不可恢复。')) return;
+    fetch('/api/assets/' + id, { method: 'DELETE' }).then(r => r.json()).then(res => {
+        showToast(res.msg); loadAssetList();
+    });
+}
+
+function importAssets() {
+    var fileInput = document.getElementById('import-file');
+    var file = fileInput.files[0];
+    if (!file) return;
+    var formData = new FormData();
+    formData.append('file', file);
+    fetch('/api/assets/import', { method: 'POST', body: formData }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else {
+            var msg = res.msg;
+            if (res.data && res.data.errors && res.data.errors.length > 0) {
+                msg += '\n以下行导入失败：\n' + res.data.errors.join('\n');
+            }
+            alert(msg);
+            loadAssetList();
+        }
+        fileInput.value = '';
+    });
+}
+
+// ========== 资产时间线 ==========
+function showTimeline(assetId, assetCode) {
+    fetch('/api/assets/' + assetId + '/timeline').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var html = '';
+        if (list.length === 0) {
+            html = '<div style="padding:40px;text-align:center;color:#999;">暂无生命周期记录</div>';
+        } else {
+            html = '<div class="timeline">';
+            list.forEach(function(item) {
+                html += '<div class="timeline-item">';
+                html += '<div class="tl-time">' + (item.created_at || '') + '</div>';
+                html += '<div class="tl-title">' + escapeHtml(item.event_title) + ' <span class="alert-tag alert-tag-info">' + escapeHtml(item.event_type) + '</span></div>';
+                if (item.event_detail) {
+                    html += '<div class="tl-detail">' + escapeHtml(item.event_detail) + '</div>';
+                }
+                if (item.operator_name) {
+                    html += '<div class="tl-detail">操作人: ' + escapeHtml(item.operator_name) + '</div>';
+                }
+                html += '</div>';
+            });
+            html += '</div>';
+        }
+        openModal('资产时间线 - ' + assetCode, html);
+    });
+}
+
+function _escapeHtml(str) {
+    if (!str) return '';
+    var div = document.createElement('div');
+    div.appendChild(document.createTextNode(str));
+    return div.innerHTML;
+}
+if (typeof escapeHtml === 'undefined') { var escapeHtml = _escapeHtml; }
+
+// ========== 批量操作 ==========
+function toggleCheckAll(el) {
+    document.querySelectorAll('.asset-check').forEach(function(cb) { cb.checked = el.checked; });
+    updateBatchInfo();
+}
+
+function getSelectedIds() {
+    var ids = [];
+    document.querySelectorAll('.asset-check:checked').forEach(function(cb) { ids.push(parseInt(cb.value)); });
+    return ids;
+}
+
+function updateBatchInfo() {
+    var ids = getSelectedIds();
+    var info = document.getElementById('batch-selected-info');
+    if (info) info.textContent = ids.length > 0 ? '已选 ' + ids.length + ' 项' : '';
+}
+
+function showBatchStatus() {
+    var ids = getSelectedIds();
+    if (ids.length === 0) { showToast('请先勾选资产', 'error'); return; }
+    var html = '<form id="batch-status-form"><p>已选 <b>' + ids.length + '</b> 个资产，变更为：</p>';
+    html += '<select name="status" class="form-input" style="margin:12px 0;">';
+    html += '<option value="在用">在用</option><option value="闲置">闲置</option>';
+    html += '<option value="维修中">维修中</option><option value="报废">报废</option></select>';
+    html += '<button type="button" class="btn btn-primary btn-block" onclick="submitBatchStatus()">确认变更</button></form>';
+    openModal('批量状态变更', html);
+}
+
+function submitBatchStatus() {
+    var ids = getSelectedIds();
+    var status = document.querySelector('#batch-status-form select[name=status]').value;
+    fetch('/api/assets/batch_status', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ids: ids, status: status})
+    }).then(r => r.json()).then(res => {
+        if (res.code === 0) { showToast(res.msg); closeModal(); loadAssetList(); }
+        else { showToast(res.msg, 'error'); }
+    });
+}
+
+function showBatchTransfer() {
+    var ids = getSelectedIds();
+    if (ids.length === 0) { showToast('请先勾选资产', 'error'); return; }
+    var html = '<form id="batch-transfer-form"><p>已选 <b>' + ids.length + '</b> 个资产，调拨至：</p>';
+    html += '<div class="form-group"><label>部门</label><select name="department_id" class="form-input">' + getDeptOptions() + '</select></div>';
+    html += '<div class="form-group"><label>使用人</label><select name="user_id" class="form-input">' + getUserOptions() + '</select></div>';
+    html += '<div class="form-group"><label>新位置</label><input type="text" name="location" class="form-input"></div>';
+    html += '<button type="button" class="btn btn-primary btn-block" onclick="submitBatchTransfer()">确认调拨</button></form>';
+    openModal('批量调拨', html);
+}
+
+function submitBatchTransfer() {
+    var ids = getSelectedIds();
+    var form = document.getElementById('batch-transfer-form');
+    var data = { ids: ids, department_id: form.department_id.value || null, user_id: form.user_id.value || null, location: form.location.value };
+    fetch('/api/assets/batch_transfer', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code === 0) { showToast(res.msg); closeModal(); loadAssetList(); }
+        else { showToast(res.msg, 'error'); }
+    });
+}
+
+function batchDelete() {
+    var ids = getSelectedIds();
+    if (ids.length === 0) { showToast('请先勾选资产', 'error'); return; }
+    if (!confirm('确定要批量删除 ' + ids.length + ' 个资产吗？此操作不可恢复。')) return;
+    fetch('/api/assets/batch_delete', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ids: ids})
+    }).then(r => r.json()).then(res => {
+        if (res.code === 0) { showToast(res.msg); loadAssetList(); }
+        else { showToast(res.msg, 'error'); }
+    });
+}
+
+// ========== 变动审批 ==========
+function loadChangeRequests() {
+    var status = document.getElementById('cr-filter-status').value;
+    var url = '/api/change_requests' + (status ? '?status=' + status : '');
+    fetch(url).then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var tbody = document.getElementById('cr-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="11" class="text-center">暂无数据</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(r => `
+            <tr>
+                <td>${r.asset_code}</td>
+                <td>${r.brand_model || '-'}</td>
+                <td>${r.applicant_name}</td>
+                <td>${r.change_type}</td>
+                <td>${r.receiver_real_name || r.receiver_name || '-'}</td>
+                <td>${r.new_dept_name || '-'}</td>
+                <td>${r.new_location || '-'}</td>
+                <td>${r.remarks || '-'}</td>
+                <td><span class="status-tag status-${r.status}">${r.status}</span></td>
+                <td>${r.created_at || '-'}</td>
+                <td>
+                    ${r.status === '待审批' ? `
+                        <button class="btn btn-xs btn-success" onclick="approveChange(${r.id})">通过</button>
+                        <button class="btn btn-xs btn-danger" onclick="rejectChange(${r.id})">驳回</button>
+                    ` : '-'}
+                </td>
+            </tr>
+        `).join('');
+    });
+}
+
+function approveChange(id) {
+    if (!confirm('确定通过该变动申请？')) return;
+    fetch('/api/change_requests/' + id + '/approve', { method: 'POST' })
+        .then(r => r.json()).then(res => { showToast(res.msg); loadChangeRequests(); });
+}
+
+function rejectChange(id) {
+    var reason = prompt('请输入驳回理由：');
+    if (reason === null) return;
+    fetch('/api/change_requests/' + id + '/reject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason })
+    }).then(r => r.json()).then(res => { showToast(res.msg); loadChangeRequests(); });
+}
+</script>
+{% endblock %}

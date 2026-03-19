@@ -1,0 +1,480 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h2>折旧管理</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchDepTab('schedule')">折旧计划</button>
+    <button class="tab-btn" onclick="switchDepTab('summary')">部门汇总</button>
+    <button class="tab-btn" onclick="switchDepTab('records')">折旧明细</button>
+</div>
+
+<!-- Tab 1: 折旧计划 -->
+<div id="tab-schedule" class="tab-content active">
+    <div class="filter-bar" style="margin-bottom:16px;">
+        <input type="text" id="asset-search-input" class="form-input" placeholder="输入资产编号或品牌型号搜索" style="width:280px;" onkeydown="if(event.key==='Enter')searchAssetSchedule()">
+        <button class="btn btn-primary" onclick="searchAssetSchedule()">查询</button>
+        <button class="btn btn-success" onclick="showBatchCalcForm()" style="margin-left:16px;">批量计算折旧</button>
+    </div>
+
+    <!-- 搜索结果列表 -->
+    <div id="asset-search-results" style="display:none;margin-bottom:16px;">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>资产编号</th>
+                    <th>品牌型号</th>
+                    <th>所属部门</th>
+                    <th>购入价格</th>
+                    <th>使用年限</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody id="asset-search-tbody"></tbody>
+        </table>
+    </div>
+
+    <!-- 资产信息卡片 -->
+    <div id="asset-info-card" style="display:none;margin-bottom:16px;">
+        <div class="stat-cards">
+            <div class="stat-card"><div class="stat-label">资产编号</div><div class="stat-number" id="info-code" style="font-size:16px;">-</div></div>
+            <div class="stat-card"><div class="stat-label">品牌型号</div><div class="stat-number" id="info-model" style="font-size:16px;">-</div></div>
+            <div class="stat-card"><div class="stat-label">购入价格</div><div class="stat-number" id="info-price" style="font-size:16px;color:#fa8c16;">-</div></div>
+            <div class="stat-card"><div class="stat-label">使用年限</div><div class="stat-number" id="info-years" style="font-size:16px;">-</div></div>
+            <div class="stat-card"><div class="stat-label">残值率</div><div class="stat-number" id="info-rate" style="font-size:16px;">-</div></div>
+            <div class="stat-card"><div class="stat-label">折旧方法</div><div class="stat-number" id="info-method" style="font-size:16px;color:#1890ff;">-</div></div>
+        </div>
+    </div>
+
+    <!-- 折旧计划表 -->
+    <div id="schedule-table-wrap" style="display:none;">
+        <h3 style="margin:0 0 12px 0;font-size:15px;color:#333;">折旧计划表</h3>
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>年份</th>
+                    <th>年折旧额</th>
+                    <th>累计折旧</th>
+                    <th>净值</th>
+                </tr>
+            </thead>
+            <tbody id="schedule-tbody">
+                <tr><td colspan="4" class="text-center">请先搜索资产</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Tab 2: 部门汇总 -->
+<div id="tab-summary" class="tab-content" style="display:none;">
+    <div class="filter-bar" style="margin-bottom:16px;">
+        <label style="margin-right:6px;">年份：</label>
+        <select id="summary-year" class="form-input form-input-sm" style="width:120px;" onchange="loadSummary()">
+            <option value="">全部</option>
+        </select>
+        <button class="btn btn-sm btn-outline" onclick="exportDepreciation()" style="margin-left:12px;">导出Excel</button>
+    </div>
+
+    <div class="stat-cards" id="summary-stat-cards">
+        <div class="stat-card"><div class="stat-label">资产总值</div><div class="stat-number" id="sum-total-original" style="color:#1890ff;">0.00</div></div>
+        <div class="stat-card"><div class="stat-label">累计折旧</div><div class="stat-number" id="sum-total-acc" style="color:#fa8c16;">0.00</div></div>
+        <div class="stat-card"><div class="stat-label">当前净值</div><div class="stat-number" id="sum-total-net" style="color:#52c41a;">0.00</div></div>
+    </div>
+
+    <div style="margin:20px 0;">
+        <div id="summary-chart" style="width:100%;height:380px;"></div>
+    </div>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>部门名称</th>
+                <th>资产数量</th>
+                <th>原值合计</th>
+                <th>累计折旧</th>
+                <th>净值</th>
+            </tr>
+        </thead>
+        <tbody id="summary-tbody">
+            <tr><td colspan="5" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<!-- Tab 3: 折旧明细 -->
+<div id="tab-records" class="tab-content" style="display:none;">
+    <div class="filter-bar" style="margin-bottom:16px;">
+        <select id="rec-dept" class="form-input form-input-sm" style="width:150px;">
+            <option value="">全部部门</option>
+        </select>
+        <select id="rec-year" class="form-input form-input-sm" style="width:120px;">
+            <option value="">全部年份</option>
+        </select>
+        <input type="text" id="rec-keyword" class="form-input form-input-sm" placeholder="资产编号/型号" style="width:180px;">
+        <button class="btn btn-sm btn-primary" onclick="loadRecordList(1)">搜索</button>
+    </div>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>资产编号</th>
+                <th>品牌型号</th>
+                <th>部门</th>
+                <th>原值</th>
+                <th>年限</th>
+                <th>方法</th>
+                <th>本期折旧</th>
+                <th>累计折旧</th>
+                <th>净值</th>
+            </tr>
+        </thead>
+        <tbody id="record-tbody">
+            <tr><td colspan="9" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+    <div class="pagination" id="record-pagination"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var currentRecordPage = 1;
+var summaryChart = null;
+
+/* ========== 千分位格式化 ========== */
+function formatMoney(val) {
+    var n = parseFloat(val || 0).toFixed(2);
+    var parts = n.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return parts.join('.');
+}
+
+/* ========== Tab 切换 ========== */
+function switchDepTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
+    document.querySelectorAll('.tab-content').forEach(function(c) { c.style.display = 'none'; });
+    if (tab === 'schedule') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-schedule').style.display = '';
+    } else if (tab === 'summary') {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-summary').style.display = '';
+        loadSummary();
+    } else {
+        document.querySelector('.tab-btn:nth-child(3)').classList.add('active');
+        document.getElementById('tab-records').style.display = '';
+        loadRecordList(1);
+    }
+}
+
+/* ========== Tab 1: 折旧计划 ========== */
+function searchAssetSchedule() {
+    var keyword = document.getElementById('asset-search-input').value.trim();
+    if (!keyword) { showToast('请输入资产编号或品牌型号', 'error'); return; }
+
+    apiGet('/api/depreciation/search_asset?keyword=' + encodeURIComponent(keyword)).then(function(res) {
+        if (res.code !== 0) return;
+        var list = res.data || [];
+        var wrap = document.getElementById('asset-search-results');
+        var tbody = document.getElementById('asset-search-tbody');
+
+        if (list.length === 0) {
+            wrap.style.display = 'none';
+            document.getElementById('asset-info-card').style.display = 'none';
+            document.getElementById('schedule-table-wrap').style.display = 'none';
+            showToast('未找到匹配的资产', 'error');
+            return;
+        }
+
+        if (list.length === 1) {
+            wrap.style.display = 'none';
+            loadSchedule(list[0].id);
+            return;
+        }
+
+        tbody.innerHTML = list.map(function(a) {
+            return '<tr>' +
+                '<td>' + escapeHtml(a.asset_code || '') + '</td>' +
+                '<td>' + escapeHtml(a.brand_model || '') + '</td>' +
+                '<td>' + escapeHtml(a.dept_name || '-') + '</td>' +
+                '<td>' + formatMoney(a.purchase_price) + '</td>' +
+                '<td>' + (a.useful_life_years || '-') + '年</td>' +
+                '<td><button class="btn btn-xs btn-primary" onclick="loadSchedule(' + a.id + ')">查看折旧</button></td>' +
+                '</tr>';
+        }).join('');
+        wrap.style.display = '';
+    });
+}
+
+function loadSchedule(assetId) {
+    apiGet('/api/depreciation/schedule/' + assetId).then(function(res) {
+        if (res.code !== 0) return;
+        var data = res.data;
+        var asset = data.asset;
+
+        document.getElementById('asset-search-results').style.display = 'none';
+
+        /* 填充资产信息卡片 */
+        document.getElementById('info-code').textContent = asset.asset_code;
+        document.getElementById('info-model').textContent = asset.brand_model || '-';
+        document.getElementById('info-price').textContent = formatMoney(asset.purchase_price);
+        document.getElementById('info-years').textContent = asset.useful_life_years + '年';
+        document.getElementById('info-rate').textContent = (asset.residual_rate * 100).toFixed(1) + '%';
+        document.getElementById('info-method').textContent = asset.depreciation_method;
+        document.getElementById('asset-info-card').style.display = '';
+
+        /* 渲染折旧计划表 */
+        renderScheduleTable(data.schedule);
+        document.getElementById('schedule-table-wrap').style.display = '';
+    });
+}
+
+function renderScheduleTable(schedule) {
+    var tbody = document.getElementById('schedule-tbody');
+    if (!schedule || schedule.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center">暂无折旧数据</td></tr>';
+        return;
+    }
+    tbody.innerHTML = schedule.map(function(s) {
+        return '<tr>' +
+            '<td>第' + s.year + '年</td>' +
+            '<td style="text-align:right;">' + formatMoney(s.depreciation_amount) + '</td>' +
+            '<td style="text-align:right;">' + formatMoney(s.accumulated_depreciation) + '</td>' +
+            '<td style="text-align:right;">' + formatMoney(s.net_value) + '</td>' +
+            '</tr>';
+    }).join('');
+}
+
+/* ========== 批量计算折旧 ========== */
+function showBatchCalcForm() {
+    var currentYear = new Date().getFullYear();
+    var yearOpts = '';
+    for (var y = currentYear - 5; y <= currentYear + 1; y++) {
+        yearOpts += '<option value="' + y + '"' + (y === currentYear ? ' selected' : '') + '>' + y + '年</option>';
+    }
+    var monthOpts = '<option value="">不指定（按年计算）</option>';
+    for (var m = 1; m <= 12; m++) {
+        monthOpts += '<option value="' + m + '">' + m + '月</option>';
+    }
+    var html = '<form id="batch-calc-form">' +
+        '<div class="form-group"><label>计算年份 <span class="required">*</span></label>' +
+        '<select name="period_year" class="form-input">' + yearOpts + '</select></div>' +
+        '<div class="form-group"><label>计算月份</label>' +
+        '<select name="period_month" class="form-input">' + monthOpts + '</select></div>' +
+        '<p style="color:#999;font-size:12px;margin:8px 0 16px;">将对所有已设置购入价格和使用年限的资产进行折旧计算。</p>' +
+        '<button type="button" class="btn btn-primary" onclick="submitBatchCalc()">开始计算</button>' +
+        '</form>';
+    openModal('批量计算折旧', html);
+}
+
+function submitBatchCalc() {
+    var form = document.getElementById('batch-calc-form');
+    var year = form.period_year.value;
+    var month = form.period_month.value;
+    if (!year) { showToast('请选择计算年份', 'error'); return; }
+
+    var payload = { period_year: parseInt(year) };
+    if (month) payload.period_month = parseInt(month);
+
+    apiPost('/api/depreciation/calculate', payload).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            closeModal();
+        }
+    });
+}
+
+/* ========== Tab 2: 部门汇总 ========== */
+function loadSummary() {
+    var year = document.getElementById('summary-year').value;
+    var url = '/api/depreciation/summary';
+    if (year) url += '?period_year=' + year;
+
+    apiGet(url).then(function(res) {
+        if (res.code !== 0) return;
+        var data = res.data;
+        var list = data.list || [];
+        var totals = data.totals || {};
+
+        /* 汇总卡片 */
+        document.getElementById('sum-total-original').textContent = formatMoney(totals.total_original_value);
+        document.getElementById('sum-total-acc').textContent = formatMoney(totals.total_accumulated_depreciation);
+        document.getElementById('sum-total-net').textContent = formatMoney(totals.total_net_value);
+
+        /* 表格 */
+        var tbody = document.getElementById('summary-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center">暂无数据</td></tr>';
+        } else {
+            tbody.innerHTML = list.map(function(d) {
+                return '<tr>' +
+                    '<td>' + escapeHtml(d.dept_name) + '</td>' +
+                    '<td class="text-center">' + d.asset_count + '</td>' +
+                    '<td style="text-align:right;">' + formatMoney(d.total_original_value) + '</td>' +
+                    '<td style="text-align:right;">' + formatMoney(d.total_accumulated_depreciation) + '</td>' +
+                    '<td style="text-align:right;">' + formatMoney(d.total_net_value) + '</td>' +
+                    '</tr>';
+            }).join('');
+        }
+
+        /* ECharts 图表 */
+        renderSummaryChart(list);
+    });
+}
+
+function renderSummaryChart(data) {
+    if (!data || data.length === 0) {
+        var el = document.getElementById('summary-chart');
+        el.innerHTML = '<div style="text-align:center;color:#999;padding:80px 0;">暂无图表数据</div>';
+        return;
+    }
+
+    var chartDom = document.getElementById('summary-chart');
+    chartDom.innerHTML = '';
+    if (summaryChart) {
+        summaryChart.dispose();
+    }
+    summaryChart = echarts.init(chartDom);
+
+    var deptNames = data.map(function(d) { return d.dept_name; }).reverse();
+    var originalValues = data.map(function(d) { return d.total_original_value; }).reverse();
+    var netValues = data.map(function(d) { return d.total_net_value; }).reverse();
+
+    summaryChart.setOption({
+        tooltip: {
+            trigger: 'axis',
+            axisPointer: { type: 'shadow' },
+            formatter: function(params) {
+                var tip = params[0].name + '<br/>';
+                params.forEach(function(p) {
+                    tip += p.marker + p.seriesName + '：' + formatMoney(p.value) + ' 元<br/>';
+                });
+                return tip;
+            }
+        },
+        legend: {
+            data: ['资产原值', '当前净值'],
+            top: 5
+        },
+        grid: {
+            left: '3%', right: '6%', bottom: '3%', top: '40px', containLabel: true
+        },
+        xAxis: {
+            type: 'value',
+            axisLabel: {
+                formatter: function(v) {
+                    if (v >= 10000) return (v / 10000).toFixed(1) + '万';
+                    return v;
+                }
+            }
+        },
+        yAxis: {
+            type: 'category',
+            data: deptNames,
+            axisLabel: { fontSize: 12 }
+        },
+        series: [
+            {
+                name: '资产原值',
+                type: 'bar',
+                data: originalValues,
+                itemStyle: { color: '#4facfe', borderRadius: [0, 4, 4, 0] },
+                barMaxWidth: 24
+            },
+            {
+                name: '当前净值',
+                type: 'bar',
+                data: netValues,
+                itemStyle: { color: '#52c41a', borderRadius: [0, 4, 4, 0] },
+                barMaxWidth: 24
+            }
+        ]
+    });
+
+    window.addEventListener('resize', function() {
+        if (summaryChart) summaryChart.resize();
+    });
+}
+
+function exportDepreciation() {
+    var year = document.getElementById('summary-year').value;
+    var url = '/api/depreciation/export';
+    if (year) url += '?period_year=' + year;
+    window.location.href = url;
+}
+
+/* ========== Tab 3: 折旧明细 ========== */
+function loadRecordList(page) {
+    currentRecordPage = page || 1;
+    var dept = document.getElementById('rec-dept').value;
+    var year = document.getElementById('rec-year').value;
+    var keyword = document.getElementById('rec-keyword').value.trim();
+
+    var url = '/api/depreciation/records?page=' + currentRecordPage + '&limit=20';
+    if (dept) url += '&department_id=' + dept;
+    if (year) url += '&period_year=' + year;
+    if (keyword) url += '&keyword=' + encodeURIComponent(keyword);
+
+    apiGet(url).then(function(res) {
+        var list = res.data || [];
+        var tbody = document.getElementById('record-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center">暂无折旧记录</td></tr>';
+            document.getElementById('record-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(function(r) {
+            return '<tr>' +
+                '<td>' + escapeHtml(r.asset_code || '') + '</td>' +
+                '<td>' + escapeHtml(r.brand_model || '') + '</td>' +
+                '<td>' + escapeHtml(r.dept_name || '-') + '</td>' +
+                '<td style="text-align:right;">' + formatMoney(r.purchase_price) + '</td>' +
+                '<td class="text-center">' + (r.useful_life_years || '-') + '年</td>' +
+                '<td class="text-center">' + escapeHtml(r.depreciation_method || r.method || '-') + '</td>' +
+                '<td style="text-align:right;">' + formatMoney(r.depreciation_amount) + '</td>' +
+                '<td style="text-align:right;">' + formatMoney(r.accumulated_depreciation) + '</td>' +
+                '<td style="text-align:right;">' + formatMoney(r.net_value) + '</td>' +
+                '</tr>';
+        }).join('');
+        renderPagination('record-pagination', res.count, currentRecordPage, 20, 'loadRecordList');
+    });
+}
+
+/* ========== 初始化 ========== */
+function initYearOptions() {
+    var currentYear = new Date().getFullYear();
+    var selectors = ['summary-year', 'rec-year'];
+    selectors.forEach(function(id) {
+        var sel = document.getElementById(id);
+        if (!sel) return;
+        for (var y = currentYear; y >= currentYear - 10; y--) {
+            var opt = document.createElement('option');
+            opt.value = y;
+            opt.textContent = y + '年';
+            sel.appendChild(opt);
+        }
+    });
+}
+
+function initDeptOptions() {
+    apiGet('/api/departments').then(function(res) {
+        var list = res.data || [];
+        var sel = document.getElementById('rec-dept');
+        if (!sel) return;
+        list.forEach(function(d) {
+            var opt = document.createElement('option');
+            opt.value = d.id;
+            opt.textContent = d.name;
+            sel.appendChild(opt);
+        });
+    }).catch(function() {});
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    initYearOptions();
+    initDeptOptions();
+    loadSummary();
+});
+</script>
+{% endblock %}

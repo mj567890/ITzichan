@@ -1,0 +1,447 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>维修工单管理</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchRepairTab('orders')">工单列表</button>
+    <button class="tab-btn" onclick="switchRepairTab('stats')">费用统计</button>
+</div>
+
+<div id="tab-orders" class="tab-content active">
+<div class="filter-bar">
+    <select id="order-status-filter" class="form-input form-input-sm" onchange="loadOrders()">
+        <option value="">全部状态</option>
+        <option value="待部门审批">待部门审批</option>
+        <option value="待信息中心审批">待信息中心审批</option>
+        <option value="待维修">待维修</option>
+        <option value="维修中">维修中</option>
+        <option value="已完成">已完成</option>
+        <option value="已驳回">已驳回</option>
+    </select>
+</div>
+
+<table class="data-table">
+    <thead>
+        <tr>
+            <th>报修单号</th>
+            <th>资产编号</th>
+            <th>设备分类</th>
+            <th>报修人</th>
+            <th>所属部门</th>
+            <th>故障描述</th>
+            <th>状态</th>
+            <th>SLA</th>
+            <th>审批信息</th>
+            <th>报修时间</th>
+            <th>操作</th>
+        </tr>
+    </thead>
+    <tbody id="orders-tbody">
+        <tr><td colspan="11" class="text-center">加载中...</td></tr>
+    </tbody>
+</table>
+<div class="pagination" id="order-pagination"></div>
+</div>
+
+<!-- 费用统计 Tab -->
+<div id="tab-stats" class="tab-content" style="display:none;">
+    <div class="stats-cards" id="cost-summary-cards">
+        <div class="stat-card stat-card-blue">
+            <div class="stat-info"><span class="stat-number" id="cost-total">0</span><span class="stat-label">累计维修费用(元)</span></div>
+        </div>
+        <div class="stat-card stat-card-green">
+            <div class="stat-info"><span class="stat-number" id="cost-year">0</span><span class="stat-label">本年度费用(元)</span></div>
+        </div>
+        <div class="stat-card stat-card-orange">
+            <div class="stat-info"><span class="stat-number" id="cost-month">0</span><span class="stat-label">本月费用(元)</span></div>
+        </div>
+    </div>
+    <div class="chart-row">
+        <div class="chart-box">
+            <div class="chart-title">月度维修费用趋势</div>
+            <div class="chart-container" id="cost-trend-chart"></div>
+        </div>
+        <div class="chart-box">
+            <div class="chart-title">各部门维修费用</div>
+            <div class="chart-container" id="cost-dept-chart"></div>
+        </div>
+    </div>
+    <div class="chart-row">
+        <div class="chart-box">
+            <div class="chart-title">各设备分类维修费用</div>
+            <div class="chart-container" id="cost-cat-chart"></div>
+        </div>
+        <div class="chart-box">
+            <div class="chart-title">部门维修费用明细</div>
+            <table class="data-table" style="box-shadow:none;">
+                <thead><tr><th>部门</th><th>维修次数</th><th>费用合计(元)</th></tr></thead>
+                <tbody id="cost-dept-tbody"><tr><td colspan="3" class="text-center">加载中...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var orderPage = 1;
+var dictDamage = [];
+var dictResult = [];
+var userPerms = {{ user_perms | tojson }};
+
+document.addEventListener('DOMContentLoaded', function() {
+    Promise.all([
+        fetch('/api/dict_by_code/damage_reason').then(r => r.json()),
+        fetch('/api/dict_by_code/repair_result').then(r => r.json())
+    ]).then(([dmgRes, resRes]) => {
+        dictDamage = (dmgRes.data || []);
+        dictResult = (resRes.data || []);
+        loadOrders();
+    });
+});
+
+function hasPerm(p) { return userPerms.indexOf(p) >= 0; }
+
+function loadOrders(page) {
+    orderPage = page || 1;
+    var status = document.getElementById('order-status-filter').value;
+    var params = new URLSearchParams();
+    params.set('page', orderPage);
+    params.set('limit', 20);
+    if (status) params.set('status', status);
+
+    fetch('/api/repair_orders?' + params.toString()).then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var total = res.count || 0;
+        var tbody = document.getElementById('orders-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="10" class="text-center">暂无工单</td></tr>';
+            document.getElementById('order-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(r => {
+            var catName = [r.category1_name, r.category2_name].filter(Boolean).join(' / ') || '-';
+            var actions = getActions(r);
+            var approvalInfo = getApprovalInfo(r);
+            var slaHtml = getSlaInfo(r);
+
+            return `<tr>
+                <td>${r.repair_code}</td>
+                <td>${r.asset_code}</td>
+                <td>${catName}</td>
+                <td>${r.applicant_name}</td>
+                <td>${r.dept_name || '-'}</td>
+                <td title="${r.fault_description}">${r.fault_description.substring(0,20)}${r.fault_description.length>20?'...':''}</td>
+                <td><span class="status-tag status-${r.status}">${r.status}</span></td>
+                <td>${slaHtml}</td>
+                <td>${approvalInfo}</td>
+                <td>${r.created_at || '-'}</td>
+                <td>${actions}</td>
+            </tr>`;
+        }).join('');
+        renderOrderPagination(total, orderPage, 20);
+    });
+}
+
+function getApprovalInfo(r) {
+    var parts = [];
+    if (r.dept_approver_name) parts.push('部门: ' + r.dept_approver_name);
+    if (r.center_approver_name) parts.push('中心: ' + r.center_approver_name);
+    if (r.assigned_to) parts.push('维修: ' + r.assigned_to);
+    if (r.reject_reason) parts.push('驳回: ' + r.reject_reason);
+    return parts.length ? parts.join('<br>') : '-';
+}
+
+function getActions(r) {
+    var btns = [];
+    if (r.status === '待部门审批' && hasPerm('approve_dept_repair')) {
+        btns.push(`<button class="btn btn-xs btn-success" onclick="deptApprove(${r.id})">部门通过</button>`);
+        btns.push(`<button class="btn btn-xs btn-danger" onclick="deptReject(${r.id})">部门驳回</button>`);
+    }
+    if (r.status === '待信息中心审批' && hasPerm('approve_center_repair')) {
+        btns.push(`<button class="btn btn-xs btn-success" onclick="centerApprove(${r.id})">中心通过</button>`);
+        btns.push(`<button class="btn btn-xs btn-danger" onclick="centerReject(${r.id})">中心驳回</button>`);
+    }
+    if (r.status === '待维修' && (hasPerm('manage_repairs') || hasPerm('direct_repair'))) {
+        btns.push(`<button class="btn btn-xs btn-success" onclick="acceptOrder(${r.id})">受理</button>`);
+    }
+    // 运维人员可以直接受理任何待审批的工单
+    if ((r.status === '待部门审批' || r.status === '待信息中心审批') && hasPerm('direct_repair')) {
+        btns.push(`<button class="btn btn-xs btn-primary" onclick="acceptOrder(${r.id})">直接受理</button>`);
+    }
+    if (r.status === '维修中' && (hasPerm('manage_repairs') || hasPerm('direct_repair'))) {
+        btns.push(`<button class="btn btn-xs btn-primary" onclick="showRecordForm(${r.id},'${r.asset_code}','${r.assigned_to||''}')">填写维修记录</button>`);
+    }
+    if (r.status === '已完成') {
+        btns.push(`<button class="btn btn-xs btn-outline" onclick="viewRecord(${r.id})">查看记录</button>`);
+    }
+    return btns.length ? btns.join(' ') : '-';
+}
+
+function renderOrderPagination(total, page, limit) {
+    var totalPages = Math.ceil(total / limit);
+    var el = document.getElementById('order-pagination');
+    if (totalPages <= 1) { el.innerHTML = ''; return; }
+    var html = '<span class="page-info">共 ' + total + ' 条</span>';
+    html += '<button class="page-btn" onclick="loadOrders(1)" '+(page<=1?'disabled':'')+'>&laquo;</button>';
+    html += '<button class="page-btn" onclick="loadOrders('+(page-1)+')" '+(page<=1?'disabled':'')+'>&lsaquo;</button>';
+    var start = Math.max(1, page - 2), end = Math.min(totalPages, page + 2);
+    for (var i = start; i <= end; i++) {
+        html += '<button class="page-btn '+(i===page?'active':'')+'" onclick="loadOrders('+i+')">'+i+'</button>';
+    }
+    html += '<button class="page-btn" onclick="loadOrders('+(page+1)+')" '+(page>=totalPages?'disabled':'')+'>&rsaquo;</button>';
+    html += '<button class="page-btn" onclick="loadOrders('+totalPages+')" '+(page>=totalPages?'disabled':'')+'>&raquo;</button>';
+    el.innerHTML = html;
+}
+
+function deptApprove(id) {
+    if (!confirm('确定通过该部门报修审批？')) return;
+    fetch('/api/repair_orders/' + id + '/dept_approve', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    .then(r => r.json()).then(res => { showToast(res.msg); loadOrders(orderPage); });
+}
+
+function deptReject(id) {
+    var reason = prompt('请输入驳回理由：');
+    if (reason === null) return;
+    fetch('/api/repair_orders/' + id + '/dept_reject', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason })
+    }).then(r => r.json()).then(res => { showToast(res.msg); loadOrders(orderPage); });
+}
+
+function centerApprove(id) {
+    var html = `<form id="sla-form">
+        <div class="form-group"><label>SLA 优先级</label>
+            <select name="sla_level" class="form-input">
+                <option value="紧急">紧急</option>
+                <option value="高">高</option>
+                <option value="中" selected>中</option>
+                <option value="低">低</option>
+            </select>
+        </div>
+        <button type="button" class="btn btn-primary btn-block" onclick="submitCenterApprove(${id})">确认通过</button>
+    </form>`;
+    openModal('信息中心审批 - 设置SLA等级', html);
+}
+
+function submitCenterApprove(id) {
+    var form = document.getElementById('sla-form');
+    var slaLevel = form.sla_level.value;
+    fetch('/api/repair_orders/' + id + '/center_approve', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sla_level: slaLevel })
+    }).then(r => r.json()).then(res => {
+        if (res.code === 0) { showToast(res.msg); closeModal(); loadOrders(orderPage); }
+        else { showToast(res.msg, 'error'); }
+    });
+}
+
+function centerReject(id) {
+    var reason = prompt('请输入驳回理由：');
+    if (reason === null) return;
+    fetch('/api/repair_orders/' + id + '/center_reject', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason })
+    }).then(r => r.json()).then(res => { showToast(res.msg); loadOrders(orderPage); });
+}
+
+function acceptOrder(id) {
+    var person = prompt('请输入分配的维修人员姓名：');
+    if (!person) return;
+    fetch('/api/repair_orders/' + id + '/accept', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ assigned_to: person })
+    }).then(r => r.json()).then(res => { showToast(res.msg); loadOrders(orderPage); });
+}
+
+function showRecordForm(orderId, assetCode, assignedTo) {
+    var damageOpts = dictDamage.map(d => '<option value="' + d.item_value + '">' + d.item_value + '</option>').join('');
+    var resultOpts = dictResult.map(d => '<option value="' + d.item_value + '">' + d.item_value + '</option>').join('');
+    if (!resultOpts) resultOpts = '<option value="修复完成">修复完成</option><option value="无法修复-转入闲置">无法修复-转入闲置</option><option value="报废">报废</option>';
+
+    var html = `
+        <form id="record-form" enctype="multipart/form-data">
+            <p>资产编号：<strong>${assetCode}</strong></p>
+            <div class="form-row">
+                <div class="form-group"><label>维修人员 <span class="required">*</span></label>
+                    <input type="text" name="repair_person" class="form-input" value="${assignedTo}" required></div>
+                <div class="form-group"><label>损坏原因</label>
+                    <select name="damage_reason" class="form-input">
+                        ${damageOpts || '<option value="硬件故障">硬件故障</option><option value="软件问题">软件问题</option><option value="人为损坏">人为损坏</option><option value="自然老化">自然老化</option>'}
+                        <option value="">其他(自填)</option>
+                    </select>
+                    <input type="text" name="damage_reason_custom" class="form-input" style="margin-top:5px;" placeholder="自定义原因（可选）">
+                </div>
+            </div>
+            <div class="form-group"><label>维修办法</label>
+                <textarea name="repair_method" class="form-input" rows="3" placeholder="描述维修过程和方法"></textarea></div>
+            <div class="form-row">
+                <div class="form-group"><label>维修结果 <span class="required">*</span></label>
+                    <select name="repair_result" class="form-input" required>${resultOpts}</select></div>
+                <div class="form-group"><label>维修完成时间</label>
+                    <input type="datetime-local" name="repair_time" class="form-input"></div>
+            </div>
+            <div class="form-group"><label>耗材使用</label>
+                <input type="text" name="materials_used" class="form-input" placeholder="如：内存条、硬盘等"></div>
+            <div class="form-group"><label>维修费用（元）</label>
+                <input type="number" name="repair_cost" class="form-input" step="0.01" min="0" value="0" placeholder="0.00"></div>
+            <div class="form-group"><label>维修后照片</label>
+                <input type="file" name="photo" class="form-input" accept="image/*"></div>
+            <button type="button" class="btn btn-primary" onclick="submitRecord(${orderId})">提交维修记录</button>
+        </form>
+    `;
+    openModal('填写维修记录', html);
+}
+
+function submitRecord(orderId) {
+    var form = document.getElementById('record-form');
+    if (!form.repair_person.value.trim()) { showToast('请填写维修人员', 'error'); return; }
+    var formData = new FormData();
+    formData.append('repair_person', form.repair_person.value);
+    var dmg = form.damage_reason.value || form.damage_reason_custom.value;
+    formData.append('damage_reason', dmg);
+    formData.append('repair_method', form.repair_method.value);
+    formData.append('repair_result', form.repair_result.value);
+    formData.append('repair_time', form.repair_time.value);
+    formData.append('materials_used', form.materials_used.value);
+    formData.append('repair_cost', form.repair_cost.value || '0');
+    var photoFile = form.photo.files[0];
+    if (photoFile) formData.append('photo', photoFile);
+
+    fetch('/api/repair_orders/' + orderId + '/record', { method: 'POST', body: formData })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadOrders(orderPage); }
+    });
+}
+
+function viewRecord(orderId) {
+    fetch('/api/repair_orders?limit=100').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var order = list.find(o => o.id === orderId);
+        if (!order) return;
+        var photoHtml = '';
+        if (order.record_photo) photoHtml += '<p><strong>维修后照片：</strong><br><img src="/uploads/' + order.record_photo + '" style="max-width:300px;margin-top:5px;border-radius:4px;"></p>';
+        if (order.photo_path) photoHtml += '<p><strong>故障照片：</strong><br><img src="/uploads/' + order.photo_path + '" style="max-width:300px;margin-top:5px;border-radius:4px;"></p>';
+
+        var html = `<div class="record-detail">
+            <p><strong>报修单号：</strong>${order.repair_code}</p>
+            <p><strong>故障描述：</strong>${order.fault_description}</p>
+            <p><strong>部门审批：</strong>${order.dept_approver_name || '-'} ${order.dept_approved_at ? '(' + order.dept_approved_at + ')' : ''}</p>
+            <p><strong>中心审批：</strong>${order.center_approver_name || '-'} ${order.center_approved_at ? '(' + order.center_approved_at + ')' : ''}</p>
+            <p><strong>维修人员：</strong>${order.repair_person || '-'}</p>
+            <p><strong>损坏原因：</strong>${order.damage_reason || '-'}</p>
+            <p><strong>维修办法：</strong>${order.repair_method || '-'}</p>
+            <p><strong>维修结果：</strong><span class="status-tag status-${order.record_result}">${order.record_result || '-'}</span></p>
+            <p><strong>维修时间：</strong>${order.repair_time || '-'}</p>
+            <p><strong>耗材使用：</strong>${order.materials_used || '-'}</p>
+            <p><strong>维修费用：</strong>${order.repair_cost ? parseFloat(order.repair_cost).toFixed(2) + ' 元' : '-'}</p>
+            ${photoHtml}
+        </div>`;
+        openModal('维修记录详情', html);
+    });
+}
+
+// ========== Tab切换 ==========
+function switchRepairTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    if (tab === 'orders') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-orders').style.display = '';
+    } else {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-stats').style.display = '';
+        loadCostStats();
+    }
+}
+
+// ========== 费用统计 ==========
+function loadCostStats() {
+    fetch('/api/repair_orders/cost_stats').then(r => r.json()).then(res => {
+        if (res.code !== 0) return;
+        var d = res.data;
+        document.getElementById('cost-total').textContent = parseFloat(d.total_cost).toFixed(2);
+        document.getElementById('cost-year').textContent = parseFloat(d.year_cost).toFixed(2);
+        document.getElementById('cost-month').textContent = parseFloat(d.month_cost).toFixed(2);
+
+        // 趋势图
+        var trendChart = echarts.init(document.getElementById('cost-trend-chart'));
+        trendChart.setOption({
+            tooltip: { trigger: 'axis' },
+            legend: { data: ['维修次数', '费用(元)'] },
+            xAxis: { type: 'category', data: d.trends.map(t => t.month) },
+            yAxis: [
+                { type: 'value', name: '次数' },
+                { type: 'value', name: '费用(元)' }
+            ],
+            series: [
+                { name: '维修次数', type: 'bar', data: d.trends.map(t => t.count), itemStyle: { color: '#1890ff' } },
+                { name: '费用(元)', type: 'line', yAxisIndex: 1, data: d.trends.map(t => t.cost), itemStyle: { color: '#ff4d4f' } }
+            ]
+        });
+
+        // 部门费用饼图
+        var deptChart = echarts.init(document.getElementById('cost-dept-chart'));
+        deptChart.setOption({
+            tooltip: { trigger: 'item', formatter: '{b}: {c} 元 ({d}%)' },
+            series: [{
+                type: 'pie', radius: ['35%', '65%'],
+                data: d.by_dept.filter(x => x.cost > 0).map(x => ({ name: x.name, value: x.cost })),
+                label: { formatter: '{b}\n{c}元' }
+            }]
+        });
+
+        // 分类费用柱状图
+        var catChart = echarts.init(document.getElementById('cost-cat-chart'));
+        catChart.setOption({
+            tooltip: { trigger: 'axis' },
+            xAxis: { type: 'category', data: d.by_category.map(c => c.name), axisLabel: { interval: 0, rotate: 30 } },
+            yAxis: { type: 'value', name: '费用(元)' },
+            series: [{
+                type: 'bar', data: d.by_category.map(c => c.cost),
+                itemStyle: { color: '#52c41a' }, label: { show: true, position: 'top', formatter: '{c}' }
+            }]
+        });
+
+        // 部门明细表格
+        var tbody = document.getElementById('cost-dept-tbody');
+        if (d.by_dept.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="3" class="text-center">暂无数据</td></tr>';
+        } else {
+            tbody.innerHTML = d.by_dept.map(x =>
+                '<tr><td>' + x.name + '</td><td>' + x.count + '</td><td>' + parseFloat(x.cost).toFixed(2) + '</td></tr>'
+            ).join('');
+        }
+
+        window.addEventListener('resize', function() {
+            trendChart.resize(); deptChart.resize(); catChart.resize();
+        });
+    });
+}
+
+// ========== SLA 信息显示 ==========
+function getSlaInfo(r) {
+    if (!r.sla_level) return '<span style="color:#999;">-</span>';
+    var slaColors = {'紧急':'#f5222d','高':'#fa8c16','中':'#1890ff','低':'#52c41a'};
+    var statusColors = {'正常':'#52c41a','响应超时':'#f5222d','解决超时':'#f5222d','按时完成':'#52c41a'};
+    var color = slaColors[r.sla_level] || '#999';
+    var sColor = statusColors[r.sla_status] || '#999';
+    var html = '<span style="color:' + color + ';font-weight:bold;">' + r.sla_level + '</span>';
+    if (r.sla_status && r.sla_status !== '正常') {
+        html += '<br><span style="color:' + sColor + ';font-size:11px;">' + r.sla_status + '</span>';
+    }
+    if (r.response_deadline && r.status === '待维修') {
+        html += '<br><span style="font-size:10px;color:#999;">响应: ' + r.response_deadline.substring(5,16) + '</span>';
+    }
+    if (r.resolve_deadline && (r.status === '维修中' || r.status === '待维修')) {
+        html += '<br><span style="font-size:10px;color:#999;">解决: ' + r.resolve_deadline.substring(5,16) + '</span>';
+    }
+    return html;
+}
+</script>
+{% endblock %}

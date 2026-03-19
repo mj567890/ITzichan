@@ -1,0 +1,280 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+    <h2>资产盘点</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchInvTab('tasks')">盘点任务</button>
+    <button class="tab-btn" onclick="switchInvTab('detail')" id="detail-tab-btn" style="display:none;">盘点明细</button>
+</div>
+
+<!-- 任务列表 -->
+<div id="tab-tasks" class="tab-content active">
+    <div class="action-bar">
+        <button class="btn btn-primary" onclick="showCreateTaskForm()">新建盘点任务</button>
+    </div>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>任务编号</th>
+                <th>任务名称</th>
+                <th>盘点范围</th>
+                <th>状态</th>
+                <th>创建人</th>
+                <th>创建时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="task-tbody">
+            <tr><td colspan="7" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+    <div class="pagination" id="task-pagination"></div>
+</div>
+
+<!-- 盘点明细 -->
+<div id="tab-detail" class="tab-content" style="display:none;">
+    <div id="task-summary" class="stat-cards" style="margin-bottom:16px;"></div>
+    <div class="filter-bar">
+        <select id="detail-filter" class="form-input form-input-sm" onchange="loadRecords(1)">
+            <option value="">全部</option>
+            <option value="未盘">未盘</option>
+            <option value="正常">正常</option>
+            <option value="异常">异常</option>
+            <option value="盘亏">盘亏</option>
+        </select>
+        <button class="btn btn-sm btn-success" onclick="batchCheckSelected('正常')">批量标为正常</button>
+        <button class="btn btn-sm btn-warning" onclick="batchCheckSelected('异常')">批量标为异常</button>
+        <button class="btn btn-sm btn-outline" id="btn-export-inv" style="display:none;">导出报告</button>
+        <button class="btn btn-sm btn-danger" id="btn-finish-inv" style="display:none;" onclick="finishTask()">结束盘点</button>
+    </div>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th style="width:40px;"><input type="checkbox" id="check-all" onchange="toggleCheckAll(this)"></th>
+                <th>资产编号</th>
+                <th>设备分类</th>
+                <th>品牌型号</th>
+                <th>存放位置</th>
+                <th>使用人</th>
+                <th>账面状态</th>
+                <th>盘点结果</th>
+                <th>盘点人</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="record-tbody">
+            <tr><td colspan="10" class="text-center">请先选择一个盘点任务</td></tr>
+        </tbody>
+    </table>
+    <div class="pagination" id="record-pagination"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var currentTaskPage = 1;
+var currentRecordPage = 1;
+var currentTaskId = null;
+var currentTaskStatus = null;
+
+function switchInvTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    if (tab === 'tasks') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-tasks').style.display = '';
+    } else {
+        document.getElementById('detail-tab-btn').classList.add('active');
+        document.getElementById('tab-detail').style.display = '';
+    }
+}
+
+function loadTasks(page) {
+    currentTaskPage = page || 1;
+    apiGet('/api/inventory/tasks?page=' + currentTaskPage + '&limit=20').then(function(res) {
+        var list = res.data || [];
+        var tbody = document.getElementById('task-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center">暂无盘点任务</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(function(t) {
+            var scope = t.scope_type === 'department' ? (t.scope_dept_name || '指定部门') : '全部资产';
+            var statusCls = t.status === '进行中' ? 'status-维修中' : 'status-已完成';
+            return '<tr>' +
+                '<td>' + t.task_code + '</td>' +
+                '<td>' + escapeHtml(t.task_name) + '</td>' +
+                '<td>' + scope + '</td>' +
+                '<td><span class="status-tag ' + statusCls + '">' + t.status + '</span></td>' +
+                '<td>' + (t.creator_name || '-') + '</td>' +
+                '<td>' + (t.started_at || '-') + '</td>' +
+                '<td><button class="btn btn-xs btn-primary" onclick="openTaskDetail(' + t.id + ',\'' + t.status + '\')">查看</button></td>' +
+                '</tr>';
+        }).join('');
+        renderPagination('task-pagination', res.count, currentTaskPage, 20, 'loadTasks');
+    });
+}
+
+function showCreateTaskForm() {
+    var html = '<form id="inv-form">' +
+        '<div class="form-group"><label>任务名称 <span class="required">*</span></label>' +
+        '<input type="text" name="task_name" class="form-input" required></div>' +
+        '<div class="form-group"><label>盘点范围</label>' +
+        '<select name="scope_type" class="form-input" onchange="document.getElementById(\'scope-dept-row\').style.display=this.value===\'department\'?\'\':\'none\'">' +
+        '<option value="all">全部资产</option><option value="department">按部门</option></select></div>' +
+        '<div class="form-group" id="scope-dept-row" style="display:none;"><label>选择部门</label>' +
+        '<select name="scope_dept_id" class="form-input" id="inv-dept-sel"><option value="">请选择</option></select></div>' +
+        '<div class="form-group"><label>备注</label>' +
+        '<textarea name="remarks" class="form-input" rows="2"></textarea></div>' +
+        '<button type="button" class="btn btn-primary" onclick="submitCreateTask()">创建任务</button></form>';
+    openModal('新建盘点任务', html);
+    apiGet('/api/departments').then(function(res) {
+        if (res.data) {
+            var sel = document.getElementById('inv-dept-sel');
+            res.data.forEach(function(d) {
+                var opt = document.createElement('option');
+                opt.value = d.id; opt.textContent = d.name;
+                sel.appendChild(opt);
+            });
+        }
+    }).catch(function(){});
+}
+
+function submitCreateTask() {
+    var form = document.getElementById('inv-form');
+    if (!form.task_name.value.trim()) { showToast('请填写任务名称', 'error'); return; }
+    apiPost('/api/inventory/tasks', {
+        task_name: form.task_name.value,
+        scope_type: form.scope_type.value,
+        scope_dept_id: form.scope_dept_id ? form.scope_dept_id.value : null,
+        remarks: form.remarks.value
+    }).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            closeModal();
+            loadTasks();
+        }
+    });
+}
+
+function openTaskDetail(taskId, taskStatus) {
+    currentTaskId = taskId;
+    currentTaskStatus = taskStatus;
+    document.getElementById('detail-tab-btn').style.display = '';
+    switchInvTab('detail');
+
+    var exportBtn = document.getElementById('btn-export-inv');
+    exportBtn.style.display = '';
+    exportBtn.onclick = function() { location.href = '/api/inventory/tasks/' + taskId + '/export'; };
+
+    var finishBtn = document.getElementById('btn-finish-inv');
+    finishBtn.style.display = taskStatus === '进行中' ? '' : 'none';
+
+    loadTaskSummary(taskId);
+    loadRecords(1);
+}
+
+function loadTaskSummary(taskId) {
+    apiGet('/api/inventory/tasks/' + taskId).then(function(res) {
+        if (res.code !== 0) return;
+        var s = res.data.stats;
+        document.getElementById('task-summary').innerHTML =
+            '<div class="stat-card"><div class="stat-number">' + s.total + '</div><div class="stat-label">总计</div></div>' +
+            '<div class="stat-card"><div class="stat-number" style="color:#52c41a;">' + s.checked + '</div><div class="stat-label">已盘 (' + s.progress + '%)</div></div>' +
+            '<div class="stat-card"><div class="stat-number" style="color:#faad14;">' + s.unchecked + '</div><div class="stat-label">未盘</div></div>' +
+            '<div class="stat-card"><div class="stat-number" style="color:#52c41a;">' + s.normal + '</div><div class="stat-label">正常</div></div>' +
+            '<div class="stat-card"><div class="stat-number" style="color:#fa8c16;">' + s.abnormal + '</div><div class="stat-label">异常</div></div>' +
+            '<div class="stat-card"><div class="stat-number" style="color:#ff4d4f;">' + s.lost + '</div><div class="stat-label">盘亏</div></div>';
+    });
+}
+
+function loadRecords(page) {
+    if (!currentTaskId) return;
+    currentRecordPage = page || 1;
+    var filter = document.getElementById('detail-filter').value;
+    var url = '/api/inventory/tasks/' + currentTaskId + '/records?page=' + currentRecordPage + '&limit=20';
+    if (filter) url += '&check_result=' + filter;
+
+    apiGet(url).then(function(res) {
+        var list = res.data || [];
+        var tbody = document.getElementById('record-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="10" class="text-center">暂无数据</td></tr>';
+            document.getElementById('record-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(function(r) {
+            var cat = (r.category1_name || '') + (r.category2_name ? ' / ' + r.category2_name : '');
+            var resultTag = r.check_result === '未盘' ? '<span class="status-tag status-待维修">未盘</span>' :
+                            r.check_result === '正常' ? '<span class="status-tag status-在用">正常</span>' :
+                            r.check_result === '异常' ? '<span class="status-tag status-待部门审批">异常</span>' :
+                            '<span class="status-tag status-报废">盘亏</span>';
+            var actions = currentTaskStatus === '进行中' && r.check_result === '未盘' ?
+                '<button class="btn btn-xs btn-success" onclick="checkOne(' + r.id + ',\'正常\')">正常</button> ' +
+                '<button class="btn btn-xs btn-warning" onclick="checkOne(' + r.id + ',\'异常\')">异常</button> ' +
+                '<button class="btn btn-xs btn-danger" onclick="checkOne(' + r.id + ',\'盘亏\')">盘亏</button>' : '-';
+            return '<tr>' +
+                '<td class="text-center"><input type="checkbox" class="record-check" value="' + r.id + '"></td>' +
+                '<td>' + (r.asset_code || '') + '</td>' +
+                '<td>' + cat + '</td>' +
+                '<td>' + (r.brand_model || '-') + '</td>' +
+                '<td>' + (r.location || '-') + '</td>' +
+                '<td>' + (r.user_name || '-') + '</td>' +
+                '<td>' + (r.expected_status || '-') + '</td>' +
+                '<td>' + resultTag + '</td>' +
+                '<td>' + (r.checker_name || '-') + '</td>' +
+                '<td>' + actions + '</td></tr>';
+        }).join('');
+        renderPagination('record-pagination', res.count, currentRecordPage, 20, 'loadRecords');
+    });
+}
+
+function toggleCheckAll(el) {
+    document.querySelectorAll('.record-check').forEach(function(cb) { cb.checked = el.checked; });
+}
+
+function getSelectedRecordIds() {
+    var ids = [];
+    document.querySelectorAll('.record-check:checked').forEach(function(cb) { ids.push(parseInt(cb.value)); });
+    return ids;
+}
+
+function checkOne(rid, result) {
+    apiPost('/api/inventory/records/' + rid + '/check', { check_result: result }).then(function(res) {
+        if (res.code === 0) {
+            loadRecords(currentRecordPage);
+            loadTaskSummary(currentTaskId);
+        }
+    });
+}
+
+function batchCheckSelected(result) {
+    var ids = getSelectedRecordIds();
+    if (ids.length === 0) { showToast('请先勾选资产', 'error'); return; }
+    apiPost('/api/inventory/records/batch_check', { record_ids: ids, check_result: result }).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            loadRecords(currentRecordPage);
+            loadTaskSummary(currentTaskId);
+        }
+    });
+}
+
+function finishTask() {
+    if (!confirm('确定结束该盘点任务吗？结束后将无法继续盘点。')) return;
+    apiPost('/api/inventory/tasks/' + currentTaskId + '/finish').then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            currentTaskStatus = '已完成';
+            document.getElementById('btn-finish-inv').style.display = 'none';
+            loadRecords(currentRecordPage);
+            loadTasks();
+        }
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() { loadTasks(); });
+</script>
+{% endblock %}

@@ -1,0 +1,278 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>部门管理</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchDeptTab('tree')">部门结构</button>
+    <button class="tab-btn" onclick="switchDeptTab('types')">部门类型</button>
+</div>
+
+<!-- 部门树 -->
+<div id="tab-tree" class="tab-content active">
+    <div class="action-bar">
+        <button class="btn btn-primary" onclick="showAddDeptForm(0)">新增顶级部门</button>
+        <button class="btn btn-success" onclick="document.getElementById('dept-import-file').click()">导入部门</button>
+        <input type="file" id="dept-import-file" accept=".xlsx,.xls" style="display:none" onchange="importDepts(this)">
+        <a href="/api/departments/export" class="btn btn-outline">导出部门</a>
+    </div>
+    <div class="tree-panel" id="dept-tree-container">
+        <div class="text-center" style="padding:20px;color:#999;">加载中...</div>
+    </div>
+</div>
+
+<!-- 部门类型管理 -->
+<div id="tab-types" class="tab-content" style="display:none;">
+    <div class="action-bar">
+        <button class="btn btn-primary" onclick="showAddTypeForm()">新增类型</button>
+    </div>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>类型名称</th>
+                <th>排序</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="types-tbody">
+            <tr><td colspan="4" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var deptTypes = [];
+var allDeptsList = [];
+
+document.addEventListener('DOMContentLoaded', function() {
+    loadDeptTypes();
+    loadDeptTree();
+});
+
+function switchDeptTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    if (tab === 'tree') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-tree').style.display = '';
+    } else {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-types').style.display = '';
+        loadDeptTypes();
+    }
+}
+
+// ========== 部门树 ==========
+function loadDeptTree() {
+    fetch('/api/departments/tree').then(r => r.json()).then(res => {
+        var tree = res.data || [];
+        var container = document.getElementById('dept-tree-container');
+        if (tree.length === 0) {
+            container.innerHTML = '<div class="text-center" style="padding:20px;color:#999;">暂无部门数据</div>';
+            return;
+        }
+        container.innerHTML = renderTree(tree);
+    });
+}
+
+function renderTree(nodes) {
+    var html = '';
+    nodes.forEach(n => {
+        var hasChildren = n.children && n.children.length > 0;
+        html += '<div class="tree-node">';
+        html += '<div class="node-label">';
+        if (hasChildren) {
+            html += '<span class="tree-toggle" onclick="toggleChildren(this)">[-]</span> ';
+        } else {
+            html += '<span style="width:24px;display:inline-block;"></span>';
+        }
+        html += '<strong>' + n.title + '</strong>';
+        if (n.dept_type) html += ' <span class="text-muted">(' + n.dept_type + ')</span>';
+        if (n.contact_person) html += ' <span class="text-muted">联系人: ' + n.contact_person + '</span>';
+        html += ' <button class="btn btn-xs btn-primary" onclick="showAddDeptForm(' + n.id + ')">添加子部门</button>';
+        html += ' <button class="btn btn-xs btn-outline" onclick=\'showEditDeptForm(' + JSON.stringify(n).replace(/'/g,"&#39;") + ')\'>编辑</button>';
+        html += ' <button class="btn btn-xs btn-danger" onclick="deleteDept(' + n.id + ')">删除</button>';
+        html += '</div>';
+        if (hasChildren) {
+            html += '<div class="tree-children">' + renderTree(n.children) + '</div>';
+        }
+        html += '</div>';
+    });
+    return html;
+}
+
+function toggleChildren(el) {
+    var childrenDiv = el.closest('.tree-node').querySelector('.tree-children');
+    if (!childrenDiv) return;
+    if (childrenDiv.style.display === 'none') {
+        childrenDiv.style.display = '';
+        el.textContent = '[-]';
+    } else {
+        childrenDiv.style.display = 'none';
+        el.textContent = '[+]';
+    }
+}
+
+function getTypeOptions(selectedId) {
+    return '<option value="">请选择</option>' + deptTypes.map(t =>
+        '<option value="' + t.id + '" ' + (t.id == selectedId ? 'selected' : '') + '>' + t.name + '</option>'
+    ).join('');
+}
+
+function showAddDeptForm(parentId) {
+    var html = `
+        <form id="dept-form">
+            <div class="form-group"><label>部门名称 <span class="required">*</span></label>
+                <input type="text" name="name" class="form-input" required></div>
+            <div class="form-row">
+                <div class="form-group"><label>部门类型</label>
+                    <select name="dept_type_id" class="form-input">${getTypeOptions()}</select></div>
+                <div class="form-group"><label>排序号</label>
+                    <input type="number" name="sort_order" class="form-input" value="0"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>联系人</label>
+                    <input type="text" name="contact_person" class="form-input"></div>
+                <div class="form-group"><label>联系电话</label>
+                    <input type="text" name="contact_phone" class="form-input"></div>
+            </div>
+            <input type="hidden" name="parent_id" value="${parentId}">
+            <button type="button" class="btn btn-primary" onclick="submitDept('/api/departments','POST')">添加</button>
+        </form>
+    `;
+    openModal(parentId === 0 ? '新增顶级部门' : '新增子部门', html);
+}
+
+function showEditDeptForm(dept) {
+    var html = `
+        <form id="dept-form">
+            <div class="form-group"><label>部门名称 <span class="required">*</span></label>
+                <input type="text" name="name" class="form-input" value="${dept.title}" required></div>
+            <div class="form-row">
+                <div class="form-group"><label>部门类型</label>
+                    <select name="dept_type_id" class="form-input">${getTypeOptions(dept.dept_type_id)}</select></div>
+                <div class="form-group"><label>排序号</label>
+                    <input type="number" name="sort_order" class="form-input" value="${dept.sort_order||0}"></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>联系人</label>
+                    <input type="text" name="contact_person" class="form-input" value="${dept.contact_person||''}"></div>
+                <div class="form-group"><label>联系电话</label>
+                    <input type="text" name="contact_phone" class="form-input" value="${dept.contact_phone||''}"></div>
+            </div>
+            <input type="hidden" name="parent_id" value="${dept.parent_id}">
+            <button type="button" class="btn btn-primary" onclick="submitDept('/api/departments/${dept.id}','PUT')">保存</button>
+        </form>
+    `;
+    openModal('编辑部门', html);
+}
+
+function submitDept(url, method) {
+    var form = document.getElementById('dept-form');
+    var data = {
+        name: form.name.value,
+        parent_id: parseInt(form.parent_id.value) || 0,
+        dept_type_id: form.dept_type_id.value || null,
+        contact_person: form.contact_person.value,
+        contact_phone: form.contact_phone.value,
+        sort_order: parseInt(form.sort_order.value) || 0
+    };
+    if (!data.name.trim()) { showToast('部门名称不能为空', 'error'); return; }
+    fetch(url, {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadDeptTree(); }
+    });
+}
+
+function deleteDept(id) {
+    if (!confirm('确定删除该部门？如有子部门或关联资产将无法删除。')) return;
+    fetch('/api/departments/' + id, { method: 'DELETE' }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); loadDeptTree(); }
+    });
+}
+
+// ========== 部门类型 ==========
+function loadDeptTypes() {
+    fetch('/api/department_types').then(r => r.json()).then(res => {
+        deptTypes = res.data || [];
+        var tbody = document.getElementById('types-tbody');
+        if (deptTypes.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center">暂无类型</td></tr>';
+            return;
+        }
+        tbody.innerHTML = deptTypes.map(t => `
+            <tr>
+                <td>${t.id}</td>
+                <td>${t.name}</td>
+                <td>${t.sort_order || 0}</td>
+                <td><button class="btn btn-xs btn-danger" onclick="deleteType(${t.id})">删除</button></td>
+            </tr>
+        `).join('');
+    });
+}
+
+function showAddTypeForm() {
+    var html = `
+        <form id="type-form">
+            <div class="form-group"><label>类型名称 <span class="required">*</span></label>
+                <input type="text" name="name" class="form-input" required></div>
+            <div class="form-group"><label>排序号</label>
+                <input type="number" name="sort_order" class="form-input" value="0"></div>
+            <button type="button" class="btn btn-primary" onclick="submitAddType()">添加</button>
+        </form>
+    `;
+    openModal('新增部门类型', html);
+}
+
+function submitAddType() {
+    var form = document.getElementById('type-form');
+    var data = { name: form.name.value, sort_order: parseInt(form.sort_order.value) || 0 };
+    if (!data.name.trim()) { showToast('类型名称不能为空', 'error'); return; }
+    fetch('/api/department_types', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadDeptTypes(); }
+    });
+}
+
+function deleteType(tid) {
+    if (!confirm('确定删除该部门类型？')) return;
+    fetch('/api/department_types/' + tid, { method: 'DELETE' }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); loadDeptTypes(); }
+    });
+}
+
+function importDepts(input) {
+    if (!input.files[0]) return;
+    var formData = new FormData();
+    formData.append('file', input.files[0]);
+    fetch('/api/departments/import', { method: 'POST', body: formData })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else {
+            var msg = res.msg;
+            if (res.data && res.data.errors && res.data.errors.length) {
+                msg += '\n失败: ' + res.data.errors.join('\n');
+            }
+            showToast(msg);
+            loadDeptTree();
+        }
+        input.value = '';
+    });
+}
+</script>
+{% endblock %}

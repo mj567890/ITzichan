@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ system_name }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='lib/layui.min.css') }}">
+    <script src="{{ url_for('static', filename='lib/echarts.min.js') }}"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <header class="top-header">
+        <div class="system-title">{{ system_name }}</div>
+        <div class="header-right">
+            {% if current_user %}
+                <!-- 全局搜索 -->
+                <div class="global-search-wrap" id="global-search-wrap">
+                    <input type="text" id="global-search-input" class="global-search-input"
+                           placeholder="搜索资产/工单/用户 (Ctrl+K)" autocomplete="off"
+                           oninput="onGlobalSearch(this.value)" onfocus="this.parentElement.classList.add('focus')">
+                    <div class="search-results" id="search-results" style="display:none;"></div>
+                </div>
+                <div class="header-badge-wrap" id="notify-bell" onclick="toggleNotifyPanel()">
+                    <i class="layui-icon layui-icon-notice" style="font-size:18px;"></i>
+                    <span class="badge" id="notify-badge" style="display:none;">0</span>
+                    <div class="notify-dropdown" id="notify-dropdown">
+                        <div class="notify-header">
+                            <span>消息通知</span>
+                            <a href="javascript:;" onclick="markAllRead(event)" style="font-size:12px;font-weight:normal;">全部已读</a>
+                        </div>
+                        <div class="notify-list" id="notify-list">
+                            <div style="padding:40px;text-align:center;color:#999;">暂无消息</div>
+                        </div>
+                        <div class="notify-footer">
+                            <a href="/notifications">查看全部消息</a>
+                        </div>
+                    </div>
+                </div>
+                <span class="user-info">{{ current_user.real_name }}（{{ current_user.role_name }}）</span>
+                <a href="{{ url_for('auth.change_password') }}" class="layui-btn layui-btn-sm layui-btn-primary">修改密码</a>
+                <a href="{{ url_for('auth.logout') }}" class="layui-btn layui-btn-sm layui-btn-primary">退出</a>
+            {% else %}
+                <a href="{{ url_for('auth.login') }}" class="layui-btn layui-btn-sm layui-btn-normal">登录</a>
+            {% endif %}
+        </div>
+    </header>
+    <div class="main-wrapper">
+        <nav class="sidebar">
+            <ul class="nav-list">
+                <li><a href="/" class="nav-item {% if request.endpoint == 'dashboard.index' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-home"></i> 首页看板</a></li>
+                {% if current_user %}
+                {% if has_perm('view_own_assets') %}
+                <li><a href="/my_assets" class="nav-item {% if request.endpoint == 'my_assets.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-component"></i> 我的资产</a></li>
+                {% endif %}
+                {% if has_perm('view_dept_assets') %}
+                <li><a href="/dept_assets" class="nav-item {% if request.endpoint == 'dept_assets.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-group"></i> 部门资产</a></li>
+                {% endif %}
+                {% if has_perm('manage_assets') %}
+                <li><a href="/asset_manage" class="nav-item {% if request.endpoint == 'assets.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-app"></i> 资产管理</a></li>
+                {% endif %}
+                {% if has_perm('manage_assets') %}
+                <li><a href="/inventory" class="nav-item {% if request.endpoint == 'inventory.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-survey"></i> 资产盘点</a></li>
+                {% endif %}
+                {% if has_perm('view_depreciation') %}
+                <li><a href="/depreciation" class="nav-item {% if request.endpoint == 'depreciation.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-chart"></i> 折旧管理</a></li>
+                {% endif %}
+                {% if has_perm('manage_suppliers') %}
+                <li><a href="/supplier_manage" class="nav-item {% if request.endpoint == 'suppliers.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-friends"></i> 供应商管理</a></li>
+                {% endif %}
+                {% if has_perm('manage_consumables') %}
+                <li><a href="/consumable_manage" class="nav-item {% if request.endpoint == 'consumables.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-cart-simple"></i> 耗材管理</a></li>
+                {% endif %}
+                {% if has_perm('manage_repairs') or has_perm('approve_dept_repair') or has_perm('approve_center_repair') %}
+                <li><a href="/repair_orders" class="nav-item {% if request.endpoint == 'repairs.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-engine"></i> 维修工单</a></li>
+                {% endif %}
+                {% if has_perm('view_sla_dashboard') or has_perm('manage_sla') %}
+                <li><a href="/sla_dashboard" class="nav-item {% if request.endpoint == 'repairs.sla_dashboard_page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-timer"></i> SLA仪表板</a></li>
+                {% endif %}
+                {% if has_perm('manage_departments') %}
+                <li><a href="/dept_manage" class="nav-item {% if request.endpoint == 'departments.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-cols"></i> 部门管理</a></li>
+                {% endif %}
+                {% if has_perm('manage_categories') %}
+                <li><a href="/category_manage" class="nav-item {% if request.endpoint == 'categories.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-template-1"></i> 设备分类</a></li>
+                {% endif %}
+                {% if has_perm('manage_dict') %}
+                <li><a href="/dict_manage" class="nav-item {% if request.endpoint == 'dict_config.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-read"></i> 字典管理</a></li>
+                {% endif %}
+                {% if has_perm('manage_roles') %}
+                <li><a href="/role_manage" class="nav-item {% if request.endpoint == 'roles.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-auz"></i> 角色权限</a></li>
+                {% endif %}
+                {% if has_perm('manage_system_config') %}
+                <li><a href="/system_config" class="nav-item {% if request.endpoint == 'system_config.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-set"></i> 系统配置</a></li>
+                {% endif %}
+                {% if has_perm('manage_users') %}
+                <li><a href="/user_manage" class="nav-item {% if request.endpoint == 'users.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-user"></i> 用户管理</a></li>
+                {% endif %}
+                {% if has_perm('view_audit_logs') %}
+                <li><a href="/audit_log" class="nav-item {% if request.endpoint == 'audit.page' %}active{% endif %}">
+                    <i class="layui-icon layui-icon-log"></i> 审计日志</a></li>
+                {% endif %}
+                {% endif %}
+            </ul>
+        </nav>
+        <main class="content">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}{% for cat, msg in messages %}
+            <div class="layui-alert {% if cat == 'error' %}layui-bg-red{% else %}layui-bg-green{% endif %}" style="color:#fff;margin-bottom:12px;">{{ msg }}</div>
+            {% endfor %}{% endif %}{% endwith %}
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+    <!-- 全局弹窗 -->
+    <div id="modal-overlay" class="modal-overlay" style="display:none;" onclick="closeModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <h3 id="modal-title">标题</h3>
+                <span class="modal-close" onclick="closeModal()">&times;</span>
+            </div>
+            <div class="modal-body" id="modal-body"></div>
+        </div>
+    </div>
+    {% if current_user %}
+    <!-- 移动端底部导航 -->
+    <div class="mobile-nav">
+        <a href="/" class="{% if request.endpoint == 'dashboard.index' %}active{% endif %}">
+            <i class="layui-icon layui-icon-home"></i>首页</a>
+        {% if has_perm('view_own_assets') %}
+        <a href="/my_assets" class="{% if request.endpoint == 'my_assets.page' %}active{% endif %}">
+            <i class="layui-icon layui-icon-component"></i>资产</a>
+        {% endif %}
+        {% if has_perm('manage_repairs') or has_perm('approve_dept_repair') or has_perm('approve_center_repair') %}
+        <a href="/repair_orders" class="{% if request.endpoint == 'repairs.page' %}active{% endif %}">
+            <i class="layui-icon layui-icon-engine"></i>维修</a>
+        {% endif %}
+        <a href="/notifications" class="{% if request.endpoint == 'notifications.page' %}active{% endif %}">
+            <i class="layui-icon layui-icon-notice"></i>消息</a>
+        <a href="javascript:;" onclick="toggleMobileMenu()">
+            <i class="layui-icon layui-icon-more"></i>更多</a>
+    </div>
+    <!-- 移动端更多菜单面板 -->
+    <div class="mobile-menu-overlay" id="mobile-menu-overlay" style="display:none;" onclick="closeMobileMenu()">
+        <div class="mobile-menu-panel" onclick="event.stopPropagation()">
+            <div class="mobile-menu-header">
+                <span>{{ current_user.real_name }}（{{ current_user.role_name }}）</span>
+                <span class="modal-close" onclick="closeMobileMenu()">&times;</span>
+            </div>
+            <div class="mobile-menu-list">
+                {% if has_perm('view_dept_assets') %}
+                <a href="/dept_assets">部门资产</a>
+                {% endif %}
+                {% if has_perm('manage_assets') %}
+                <a href="/asset_manage">资产管理</a>
+                <a href="/inventory">资产盘点</a>
+                {% endif %}
+                {% if has_perm('manage_suppliers') %}
+                <a href="/supplier_manage">供应商管理</a>
+                {% endif %}
+                {% if has_perm('manage_consumables') %}
+                <a href="/consumable_manage">耗材管理</a>
+                {% endif %}
+                {% if has_perm('view_depreciation') %}
+                <a href="/depreciation">折旧管理</a>
+                {% endif %}
+                {% if has_perm('view_sla_dashboard') or has_perm('manage_sla') %}
+                <a href="/sla_dashboard">SLA仪表板</a>
+                {% endif %}
+                {% if has_perm('manage_departments') %}
+                <a href="/dept_manage">部门管理</a>
+                {% endif %}
+                {% if has_perm('manage_users') %}
+                <a href="/user_manage">用户管理</a>
+                {% endif %}
+                {% if has_perm('manage_system_config') %}
+                <a href="/system_config">系统配置</a>
+                {% endif %}
+                {% if has_perm('view_audit_logs') %}
+                <a href="/audit_log">审计日志</a>
+                {% endif %}
+                <a href="{{ url_for('auth.change_password') }}">修改密码</a>
+                <a href="{{ url_for('auth.logout') }}" style="color:var(--danger);">退出登录</a>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    <script src="{{ url_for('static', filename='lib/layui.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

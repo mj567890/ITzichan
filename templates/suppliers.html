@@ -1,0 +1,287 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>供应商管理</h2>
+</div>
+
+<div class="filter-bar">
+    <input type="text" id="supplier-keyword" class="form-input form-input-sm" placeholder="搜索供应商名称"
+           onkeyup="if(event.key==='Enter')loadSupplierList()">
+    <select id="supplier-status-filter" class="form-input form-input-sm" onchange="loadSupplierList()">
+        <option value="">全部状态</option>
+        <option value="正常">正常</option>
+        <option value="停用">停用</option>
+        <option value="黑名单">黑名单</option>
+    </select>
+    <button class="btn btn-sm btn-primary" onclick="loadSupplierList()">搜索</button>
+</div>
+
+<div class="action-bar">
+    <button class="btn btn-primary" onclick="showAddSupplierForm()">新增供应商</button>
+    <button class="btn btn-success" onclick="showImportForm()">批量导入</button>
+    <button class="btn btn-outline" onclick="exportSuppliers()">导出</button>
+</div>
+
+<table class="data-table">
+    <thead>
+        <tr>
+            <th>名称</th>
+            <th>联系人</th>
+            <th>联系电话</th>
+            <th>邮箱</th>
+            <th>评级</th>
+            <th>状态</th>
+            <th>操作</th>
+        </tr>
+    </thead>
+    <tbody id="supplier-tbody">
+        <tr><td colspan="7" class="text-center">加载中...</td></tr>
+    </tbody>
+</table>
+<div class="pagination" id="supplier-pagination"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var supplierPage = 1;
+
+document.addEventListener('DOMContentLoaded', function() {
+    loadSupplierList(1);
+});
+
+function renderStars(rating) {
+    var r = parseInt(rating) || 0;
+    var html = '';
+    for (var i = 1; i <= 5; i++) {
+        if (i <= r) {
+            html += '<span style="color:#faad14;font-size:14px;">★</span>';
+        } else {
+            html += '<span style="color:#d9d9d9;font-size:14px;">★</span>';
+        }
+    }
+    return html;
+}
+
+function loadSupplierList(page) {
+    supplierPage = page || 1;
+    var params = new URLSearchParams();
+    params.set('page', supplierPage);
+    params.set('limit', 20);
+    var kw = document.getElementById('supplier-keyword').value;
+    if (kw) params.set('keyword', kw);
+    var status = document.getElementById('supplier-status-filter').value;
+    if (status) params.set('status', status);
+
+    apiGet('/api/suppliers?' + params.toString()).then(function(res) {
+        var list = res.data || [];
+        var total = res.count || 0;
+        var tbody = document.getElementById('supplier-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center">暂无供应商数据</td></tr>';
+            document.getElementById('supplier-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(function(s) {
+            return '<tr>' +
+                '<td>' + (s.name || '') + '</td>' +
+                '<td>' + (s.contact_person || '-') + '</td>' +
+                '<td>' + (s.contact_phone || '-') + '</td>' +
+                '<td>' + (s.contact_email || '-') + '</td>' +
+                '<td>' + renderStars(s.rating) + '</td>' +
+                '<td><span class="status-tag status-' + s.status + '">' + s.status + '</span></td>' +
+                '<td>' +
+                    '<button class="btn btn-xs btn-primary" onclick=\'showEditSupplierForm(' + JSON.stringify(s).replace(/\\/g, '\\\\').replace(/'/g, "&#39;") + ')\'>编辑</button> ' +
+                    '<button class="btn btn-xs btn-danger" onclick="deleteSupplier(' + s.id + ')">删除</button>' +
+                '</td>' +
+            '</tr>';
+        }).join('');
+        renderPagination('supplier-pagination', total, supplierPage, 20, 'loadSupplierList');
+    }).catch(function() {});
+}
+
+function getRatingOptions(selected) {
+    var html = '';
+    for (var i = 0; i <= 5; i++) {
+        html += '<option value="' + i + '" ' + (i == selected ? 'selected' : '') + '>' + i + ' 星</option>';
+    }
+    return html;
+}
+
+function showAddSupplierForm() {
+    var html = '<form id="supplier-form">' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>供应商名称 <span class="required">*</span></label>' +
+                '<input type="text" name="name" class="form-input" required></div>' +
+            '<div class="form-group"><label>联系人</label>' +
+                '<input type="text" name="contact_person" class="form-input"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>联系电话</label>' +
+                '<input type="text" name="contact_phone" class="form-input"></div>' +
+            '<div class="form-group"><label>联系邮箱</label>' +
+                '<input type="email" name="contact_email" class="form-input"></div>' +
+        '</div>' +
+        '<div class="form-group"><label>地址</label>' +
+            '<input type="text" name="address" class="form-input"></div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>开户银行</label>' +
+                '<input type="text" name="bank_name" class="form-input"></div>' +
+            '<div class="form-group"><label>银行账号</label>' +
+                '<input type="text" name="bank_account" class="form-input"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>税号</label>' +
+                '<input type="text" name="tax_id" class="form-input"></div>' +
+            '<div class="form-group"><label>评级</label>' +
+                '<select name="rating" class="form-input">' + getRatingOptions(0) + '</select></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>状态</label>' +
+                '<select name="status" class="form-input">' +
+                    '<option value="正常">正常</option>' +
+                    '<option value="停用">停用</option>' +
+                    '<option value="黑名单">黑名单</option>' +
+                '</select></div>' +
+            '<div class="form-group"></div>' +
+        '</div>' +
+        '<div class="form-group"><label>合同信息</label>' +
+            '<textarea name="contract_info" class="form-input" rows="2"></textarea></div>' +
+        '<div class="form-group"><label>备注</label>' +
+            '<textarea name="notes" class="form-input" rows="2"></textarea></div>' +
+        '<button type="button" class="btn btn-primary" onclick="submitSupplierForm(\'/api/suppliers\',\'POST\')">添加</button>' +
+    '</form>';
+    openModal('新增供应商', html);
+}
+
+function showEditSupplierForm(s) {
+    var html = '<form id="supplier-form">' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>供应商名称 <span class="required">*</span></label>' +
+                '<input type="text" name="name" class="form-input" value="' + (s.name || '') + '" required></div>' +
+            '<div class="form-group"><label>联系人</label>' +
+                '<input type="text" name="contact_person" class="form-input" value="' + (s.contact_person || '') + '"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>联系电话</label>' +
+                '<input type="text" name="contact_phone" class="form-input" value="' + (s.contact_phone || '') + '"></div>' +
+            '<div class="form-group"><label>联系邮箱</label>' +
+                '<input type="email" name="contact_email" class="form-input" value="' + (s.contact_email || '') + '"></div>' +
+        '</div>' +
+        '<div class="form-group"><label>地址</label>' +
+            '<input type="text" name="address" class="form-input" value="' + (s.address || '') + '"></div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>开户银行</label>' +
+                '<input type="text" name="bank_name" class="form-input" value="' + (s.bank_name || '') + '"></div>' +
+            '<div class="form-group"><label>银行账号</label>' +
+                '<input type="text" name="bank_account" class="form-input" value="' + (s.bank_account || '') + '"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>税号</label>' +
+                '<input type="text" name="tax_id" class="form-input" value="' + (s.tax_id || '') + '"></div>' +
+            '<div class="form-group"><label>评级</label>' +
+                '<select name="rating" class="form-input">' + getRatingOptions(s.rating || 0) + '</select></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>状态</label>' +
+                '<select name="status" class="form-input">' +
+                    '<option value="正常"' + (s.status === '正常' ? ' selected' : '') + '>正常</option>' +
+                    '<option value="停用"' + (s.status === '停用' ? ' selected' : '') + '>停用</option>' +
+                    '<option value="黑名单"' + (s.status === '黑名单' ? ' selected' : '') + '>黑名单</option>' +
+                '</select></div>' +
+            '<div class="form-group"></div>' +
+        '</div>' +
+        '<div class="form-group"><label>合同信息</label>' +
+            '<textarea name="contract_info" class="form-input" rows="2">' + (s.contract_info || '') + '</textarea></div>' +
+        '<div class="form-group"><label>备注</label>' +
+            '<textarea name="notes" class="form-input" rows="2">' + (s.notes || '') + '</textarea></div>' +
+        '<button type="button" class="btn btn-primary" onclick="submitSupplierForm(\'/api/suppliers/' + s.id + '\',\'PUT\')">保存</button>' +
+    '</form>';
+    openModal('编辑供应商', html);
+}
+
+function submitSupplierForm(url, method) {
+    var form = document.getElementById('supplier-form');
+    var name = form.name.value.trim();
+    if (!name) { showToast('供应商名称不能为空', 'error'); return; }
+    var data = {
+        name: name,
+        contact_person: form.contact_person.value,
+        contact_phone: form.contact_phone.value,
+        contact_email: form.contact_email.value,
+        address: form.address.value,
+        bank_name: form.bank_name.value,
+        bank_account: form.bank_account.value,
+        tax_id: form.tax_id.value,
+        rating: parseInt(form.rating.value) || 0,
+        contract_info: form.contract_info.value,
+        notes: form.notes.value,
+        status: form.status.value
+    };
+
+    var request = method === 'POST' ? apiPost(url, data) : apiPut(url, data);
+    request.then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            closeModal();
+            loadSupplierList(method === 'POST' ? 1 : supplierPage);
+        }
+    }).catch(function() {});
+}
+
+function deleteSupplier(id) {
+    if (!confirm('确定要删除该供应商吗？如有关联资产将无法删除。')) return;
+    apiDelete('/api/suppliers/' + id).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            loadSupplierList(supplierPage);
+        } else {
+            showToast(res.msg, 'error');
+        }
+    }).catch(function() {});
+}
+
+function exportSuppliers() {
+    var params = new URLSearchParams();
+    var kw = document.getElementById('supplier-keyword').value;
+    if (kw) params.set('keyword', kw);
+    var status = document.getElementById('supplier-status-filter').value;
+    if (status) params.set('status', status);
+    var query = params.toString();
+    window.location = '/api/suppliers/export' + (query ? '?' + query : '');
+}
+
+function showImportForm() {
+    var html = '<div style="padding:10px 0;">' +
+        '<p style="margin-bottom:12px;">请上传 Excel 文件（.xlsx），表头格式：</p>' +
+        '<p style="font-size:12px;color:#666;margin-bottom:16px;">供应商名称(必填) | 联系人 | 联系电话 | 联系邮箱 | 地址 | 开户银行 | 银行账号 | 税号 | 备注</p>' +
+        '<input type="file" id="supplier-import-file" accept=".xlsx,.xls" class="form-input" style="margin-bottom:16px;">' +
+        '<button class="btn btn-primary btn-block" onclick="submitImport()">开始导入</button>' +
+    '</div>';
+    openModal('批量导入供应商', html);
+}
+
+function submitImport() {
+    var fileInput = document.getElementById('supplier-import-file');
+    if (!fileInput || !fileInput.files[0]) {
+        showToast('请选择文件', 'error');
+        return;
+    }
+    var formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    apiUpload('/api/suppliers/import', formData).then(function(res) {
+        if (res.code === 0) {
+            var msg = res.msg;
+            if (res.data && res.data.errors && res.data.errors.length > 0) {
+                msg += '\n以下行导入失败：\n' + res.data.errors.join('\n');
+            }
+            showToast(msg);
+            closeModal();
+            loadSupplierList(1);
+        } else {
+            showToast(res.msg, 'error');
+        }
+    }).catch(function() {});
+}
+</script>
+{% endblock %}

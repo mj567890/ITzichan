@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>角色权限管理</h2>
+</div>
+
+<div class="action-bar">
+    <button class="btn btn-primary" onclick="showAddRoleForm()">新增角色</button>
+</div>
+
+<table class="data-table">
+    <thead>
+        <tr>
+            <th>角色编码</th>
+            <th>角色名称</th>
+            <th>描述</th>
+            <th>类型</th>
+            <th>权限数</th>
+            <th>操作</th>
+        </tr>
+    </thead>
+    <tbody id="roles-tbody">
+        <tr><td colspan="6" class="text-center">加载中...</td></tr>
+    </tbody>
+</table>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var allPermissions = [];
+var allRoles = [];
+
+document.addEventListener('DOMContentLoaded', function() {
+    Promise.all([
+        fetch('/api/roles').then(r => r.json()),
+        fetch('/api/permissions').then(r => r.json())
+    ]).then(([rolesRes, permsRes]) => {
+        allRoles = rolesRes.data || [];
+        allPermissions = permsRes.data || [];
+        renderRoles();
+    });
+});
+
+function renderRoles() {
+    var tbody = document.getElementById('roles-tbody');
+    if (!allRoles.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center">暂无角色</td></tr>';
+        return;
+    }
+    tbody.innerHTML = allRoles.map(r => {
+        var typeTag = r.is_system ? '<span class="status-tag status-在用">系统内置</span>' : '<span class="status-tag">自定义</span>';
+        return `<tr>
+            <td>${r.role_code}</td>
+            <td><strong>${r.role_name}</strong></td>
+            <td>${r.description || '-'}</td>
+            <td>${typeTag}</td>
+            <td>${r.perm_codes ? r.perm_codes.length : 0}</td>
+            <td>
+                <button class="btn btn-xs btn-primary" onclick="showEditRoleForm(${r.id})">编辑权限</button>
+                ${r.is_system ? '' : '<button class="btn btn-xs btn-danger" onclick="deleteRole('+r.id+',\''+r.role_name+'\')">删除</button>'}
+            </td>
+        </tr>`;
+    }).join('');
+}
+
+function buildPermCheckboxes(selectedCodes) {
+    selectedCodes = selectedCodes || [];
+    var groups = {};
+    allPermissions.forEach(p => {
+        if (!groups[p.perm_group]) groups[p.perm_group] = [];
+        groups[p.perm_group].push(p);
+    });
+    var html = '';
+    for (var group in groups) {
+        html += '<div style="margin-bottom:12px;"><strong style="display:block;margin-bottom:6px;color:#333;">' + group + '</strong>';
+        html += '<div style="display:flex;flex-wrap:wrap;gap:8px;">';
+        groups[group].forEach(p => {
+            var checked = selectedCodes.indexOf(p.perm_code) >= 0 ? 'checked' : '';
+            html += '<label style="display:flex;align-items:center;gap:4px;font-size:13px;cursor:pointer;">';
+            html += '<input type="checkbox" name="perm" value="' + p.perm_code + '" ' + checked + '>';
+            html += p.perm_name + '</label>';
+        });
+        html += '</div></div>';
+    }
+    return html;
+}
+
+function showAddRoleForm() {
+    var html = `
+        <form id="role-form">
+            <div class="form-row">
+                <div class="form-group"><label>角色编码 <span class="required">*</span></label>
+                    <input type="text" name="role_code" class="form-input" required placeholder="英文编码，如 custom_role"></div>
+                <div class="form-group"><label>角色名称 <span class="required">*</span></label>
+                    <input type="text" name="role_name" class="form-input" required></div>
+            </div>
+            <div class="form-group"><label>描述</label>
+                <input type="text" name="description" class="form-input"></div>
+            <div class="form-group"><label>分配权限</label>
+                <div id="perm-boxes">${buildPermCheckboxes()}</div>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="submitAddRole()">添加角色</button>
+        </form>
+    `;
+    openModal('新增角色', html);
+}
+
+function submitAddRole() {
+    var form = document.getElementById('role-form');
+    var checked = form.querySelectorAll('input[name="perm"]:checked');
+    var permCodes = Array.from(checked).map(c => c.value);
+    var data = {
+        role_code: form.role_code.value.trim(),
+        role_name: form.role_name.value.trim(),
+        description: form.description.value,
+        perm_codes: permCodes
+    };
+    if (!data.role_code || !data.role_name) { showToast('编码和名称为必填项', 'error'); return; }
+    fetch('/api/roles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); location.reload(); }
+    });
+}
+
+function showEditRoleForm(roleId) {
+    var role = allRoles.find(r => r.id === roleId);
+    if (!role) return;
+    var html = `
+        <form id="edit-role-form">
+            <div class="form-row">
+                <div class="form-group"><label>角色编码</label>
+                    <input type="text" class="form-input" value="${role.role_code}" disabled></div>
+                <div class="form-group"><label>角色名称</label>
+                    <input type="text" name="role_name" class="form-input" value="${role.role_name}"></div>
+            </div>
+            <div class="form-group"><label>描述</label>
+                <input type="text" name="description" class="form-input" value="${role.description || ''}"></div>
+            <div class="form-group"><label>分配权限</label>
+                <div style="margin-bottom:8px;">
+                    <button type="button" class="btn btn-xs btn-outline" onclick="toggleAllPerms(true)">全选</button>
+                    <button type="button" class="btn btn-xs btn-outline" onclick="toggleAllPerms(false)">取消全选</button>
+                </div>
+                <div id="perm-boxes">${buildPermCheckboxes(role.perm_codes)}</div>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="submitEditRole(${role.id})">保存修改</button>
+        </form>
+    `;
+    openModal('编辑角色 - ' + role.role_name, html);
+}
+
+function toggleAllPerms(checked) {
+    document.querySelectorAll('#edit-role-form input[name="perm"]').forEach(cb => cb.checked = checked);
+}
+
+function submitEditRole(roleId) {
+    var form = document.getElementById('edit-role-form');
+    var checked = form.querySelectorAll('input[name="perm"]:checked');
+    var permCodes = Array.from(checked).map(c => c.value);
+    var data = {
+        role_name: form.role_name.value.trim(),
+        description: form.description.value,
+        perm_codes: permCodes
+    };
+    fetch('/api/roles/' + roleId, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); location.reload(); }
+    });
+}
+
+function deleteRole(roleId, roleName) {
+    if (!confirm('确定删除角色"' + roleName + '"吗？')) return;
+    fetch('/api/roles/' + roleId, { method: 'DELETE' })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); location.reload(); }
+    });
+}
+</script>
+{% endblock %}

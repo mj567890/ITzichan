@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header"><h2>数据看板</h2></div>
+
+<!-- 待办事项卡片 -->
+<div class="todo-cards" id="todo-cards" style="margin-bottom:16px;"></div>
+
+<!-- 统计卡片 -->
+<div class="stats-cards" id="stats-cards"></div>
+
+<!-- 预警提示 -->
+<div id="alert-bar" style="display:none;margin-bottom:16px;"></div>
+
+<div class="chart-row">
+    <div class="chart-box"><h3 class="chart-title">各部门资产数量</h3><div id="chart-dept" class="chart-c"></div></div>
+    <div class="chart-box"><h3 class="chart-title">资产状态分布</h3><div id="chart-status" class="chart-c"></div></div>
+</div>
+<div class="chart-row">
+    <div class="chart-box"><h3 class="chart-title">报修趋势（近12月）</h3><div id="chart-trend" class="chart-c"></div></div>
+    <div class="chart-box"><h3 class="chart-title">本月各分类报修</h3><div id="chart-repair" class="chart-c"></div></div>
+</div>
+<div class="chart-row">
+    <div class="chart-box"><h3 class="chart-title">故障原因占比</h3><div id="chart-fault" class="chart-c"></div></div>
+    <div class="chart-box" style="display:flex;align-items:center;justify-content:center;">
+        <div style="text-align:center;color:#999;font-size:14px;">
+            <i class="layui-icon layui-icon-survey" style="font-size:48px;color:#ddd;display:block;margin-bottom:8px;"></i>
+            更多数据分析即将推出
+        </div>
+    </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+    // 加载待办事项
+    apiGet('/api/dashboard/todos').then(function(res) {
+        var todos = res.data || [];
+        var container = document.getElementById('todo-cards');
+        if (todos.length === 0) {
+            container.style.display = 'none';
+            return;
+        }
+        container.innerHTML = todos.map(function(t) {
+            return '<a href="' + t.url + '" class="todo-card">' +
+                '<div class="todo-icon"><i class="layui-icon ' + t.icon + '"></i></div>' +
+                '<div class="todo-info"><span class="todo-count">' + t.count + '</span>' +
+                '<span class="todo-title">' + t.title + '</span></div></a>';
+        }).join('');
+    }).catch(function(){});
+
+    // 加载看板数据
+    apiGet('/api/dashboard').then(function(d){
+        d = d.data || d;
+        var cards = d.category_totals || [];
+        var total = d.total_assets || 0;
+        var colors = ['#1890ff','#52c41a','#faad14','#722ed1','#eb2f96'];
+        var html = '<div class="stat-card" style="border-left:4px solid #333"><div class="stat-info"><span class="stat-number">'+total+'</span><span class="stat-label">资产总数</span></div></div>';
+        cards.forEach(function(c,i){
+            html += '<div class="stat-card" style="border-left:4px solid '+colors[i%5]+'"><div class="stat-info"><span class="stat-number" style="color:'+colors[i%5]+'">'+c.value+'</span><span class="stat-label">'+c.name+'</span></div></div>';
+        });
+        document.getElementById('stats-cards').innerHTML = html;
+
+        // 预警提示
+        var alertBar = document.getElementById('alert-bar');
+        var wa = d.warranty_alerts || 0;
+        var ra = d.retire_alerts || 0;
+        if (wa > 0 || ra > 0) {
+            var parts = [];
+            if (wa > 0) parts.push('<span class="alert-tag-warning">' + wa + ' 项保修即将/已到期</span>');
+            if (ra > 0) parts.push('<span class="alert-tag-danger">' + ra + ' 项到达淘汰期限</span>');
+            alertBar.innerHTML = '<div style="background:#fffbe6;border:1px solid #ffe58f;border-radius:4px;padding:10px 16px;">' +
+                '<i class="layui-icon layui-icon-tips" style="color:#faad14;margin-right:8px;"></i>' +
+                '资产预警: ' + parts.join('  ') + '</div>';
+            alertBar.style.display = '';
+        }
+
+        // 部门资产柱状图
+        var c1 = echarts.init(document.getElementById('chart-dept'));
+        c1.setOption({tooltip:{trigger:'axis'},xAxis:{type:'category',data:(d.dept_assets||[]).map(function(x){return x.name}),axisLabel:{rotate:30,fontSize:11}},yAxis:{type:'value'},series:[{type:'bar',data:(d.dept_assets||[]).map(function(x){return x.value}),itemStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#4facfe'},{offset:1,color:'#00f2fe'}])},barMaxWidth:40}],grid:{left:'3%',right:'4%',bottom:'15%',containLabel:true}});
+
+        // 状态分布饼图
+        var c2 = echarts.init(document.getElementById('chart-status'));
+        var cm = {'在用':'#52c41a','维修中':'#faad14','闲置':'#1890ff','报废':'#ff4d4f'};
+        c2.setOption({tooltip:{trigger:'item',formatter:'{b}: {c} ({d}%)'},legend:{bottom:'5%'},series:[{type:'pie',radius:['35%','65%'],center:['50%','45%'],itemStyle:{borderRadius:6,borderColor:'#fff',borderWidth:2},label:{show:true,formatter:'{b}\n{c}台'},data:(d.status_distribution||[]).map(function(x){return {name:x.name,value:x.value,itemStyle:{color:cm[x.name]||'#999'}}})}]});
+
+        // 报修趋势折线图
+        var c5 = echarts.init(document.getElementById('chart-trend'));
+        var trends = d.repair_trends || [];
+        c5.setOption({
+            tooltip:{trigger:'axis'},
+            xAxis:{type:'category',data:trends.map(function(x){return x.month}),axisLabel:{fontSize:11}},
+            yAxis:{type:'value',name:'报修数',minInterval:1},
+            series:[{type:'line',smooth:true,data:trends.map(function(x){return x.count}),
+                areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(24,144,255,0.3)'},{offset:1,color:'rgba(24,144,255,0.02)'}])},
+                itemStyle:{color:'#1890ff'},lineStyle:{width:2}}],
+            grid:{left:'3%',right:'4%',bottom:'3%',containLabel:true}
+        });
+
+        // 本月报修柱状图
+        var c3 = echarts.init(document.getElementById('chart-repair'));
+        c3.setOption({tooltip:{trigger:'axis'},xAxis:{type:'category',data:(d.monthly_repairs||[]).map(function(x){return x.name})},yAxis:{type:'value',name:'报修数'},series:[{type:'bar',data:(d.monthly_repairs||[]).map(function(x){return x.value}),itemStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#ffd86e'},{offset:1,color:'#fc6076'}])},barMaxWidth:50}],grid:{left:'3%',right:'4%',bottom:'3%',containLabel:true}});
+
+        // 故障原因饼图
+        var c4 = echarts.init(document.getElementById('chart-fault'));
+        var fd = d.fault_reasons||[];
+        if(!fd.length){c4.setOption({title:{text:'暂无数据',left:'center',top:'center',textStyle:{color:'#999',fontSize:14}}});}
+        else{c4.setOption({tooltip:{trigger:'item',formatter:'{b}: {c}次 ({d}%)'},legend:{bottom:'5%'},color:['#5470c6','#91cc75','#fac858','#ee6666','#73c0de'],series:[{type:'pie',radius:['35%','65%'],center:['50%','45%'],itemStyle:{borderRadius:6,borderColor:'#fff',borderWidth:2},label:{show:true,formatter:'{b}\n{c}次'},data:fd}]});}
+
+        window.addEventListener('resize',function(){c1.resize();c2.resize();c3.resize();c4.resize();c5.resize();});
+    });
+});
+</script>
+{% endblock %}

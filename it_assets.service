@@ -1,0 +1,19 @@
+[Unit]
+Description=IT Asset Management System
+After=network.target
+
+[Service]
+Type=notify
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/it_assets
+Environment="PATH=/opt/it_assets/venv/bin"
+ExecStart=/opt/it_assets/venv/bin/gunicorn -c gunicorn_config.py "app:create_app()"
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

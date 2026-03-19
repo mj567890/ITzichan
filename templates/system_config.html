@@ -1,0 +1,393 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>系统配置</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchConfigTab('config')">基础配置</button>
+    <button class="tab-btn" onclick="switchConfigTab('cas')">CAS统一认证</button>
+    <button class="tab-btn" onclick="switchConfigTab('backup')">数据备份</button>
+</div>
+
+<!-- 基础配置 -->
+<div id="tab-config" class="tab-content active">
+    <div class="card">
+        <div class="card-title">系统参数设置</div>
+        <div id="config-list">
+            <div class="text-center" style="padding:20px;color:#999;">加载中...</div>
+        </div>
+        <div style="margin-top:20px;">
+            <button class="btn btn-primary" onclick="saveConfig()">保存配置</button>
+        </div>
+    </div>
+</div>
+
+<!-- CAS统一认证配置 -->
+<div id="tab-cas" class="tab-content" style="display:none;">
+    <div class="card">
+        <div class="card-title">CAS 服务器设置</div>
+        <div id="cas-config-list">
+            <div class="text-center" style="padding:20px;color:#999;">加载中...</div>
+        </div>
+        <div style="margin-top:20px;">
+            <button class="btn btn-primary" onclick="saveCasConfig()">保存CAS配置</button>
+        </div>
+    </div>
+    <div class="card" style="margin-top:16px;">
+        <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+            <span>部门-角色自动映射</span>
+            <button class="btn btn-sm btn-primary" onclick="showAddMapping()">新增映射</button>
+        </div>
+        <p class="text-muted" style="margin-bottom:12px;">CAS新用户首次登录时，根据其部门自动分配角色。支持精确匹配和模糊匹配（使用%通配符）。</p>
+        <div id="mapping-list">
+            <div class="text-center" style="padding:20px;color:#999;">加载中...</div>
+        </div>
+    </div>
+</div>
+
+<!-- 部门-角色映射弹窗 -->
+<div id="mapping-modal" class="modal" style="display:none;">
+    <div class="modal-content" style="max-width:480px;">
+        <div class="modal-header">
+            <h3 id="mapping-modal-title">新增映射规则</h3>
+            <span class="modal-close" onclick="closeMappingModal()">&times;</span>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" id="mapping-id">
+            <div class="form-group">
+                <label>部门名匹配模式 <span class="text-danger">*</span></label>
+                <input type="text" class="form-input" id="mapping-pattern" placeholder="如: 信息中心 或 %计算机%">
+                <div class="text-muted" style="font-size:12px;margin-top:4px;">精确匹配直接填部门名，模糊匹配用%包裹关键字</div>
+            </div>
+            <div class="form-group">
+                <label>分配角色 <span class="text-danger">*</span></label>
+                <select class="form-input" id="mapping-role"></select>
+            </div>
+            <div class="form-group">
+                <label>优先级</label>
+                <input type="number" class="form-input" id="mapping-priority" value="0" min="0">
+                <div class="text-muted" style="font-size:12px;margin-top:4px;">数值越大优先级越高，匹配时按优先级从高到低</div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-default" onclick="closeMappingModal()">取消</button>
+            <button class="btn btn-primary" onclick="saveMapping()">保存</button>
+        </div>
+    </div>
+</div>
+
+<!-- 数据备份 -->
+<div id="tab-backup" class="tab-content" style="display:none;">
+    <div class="grid-2">
+        <div class="card">
+            <div class="card-title">创建备份</div>
+            <p class="text-muted" style="margin-bottom:16px;">备份将包含数据库文件和所有上传的照片。</p>
+            <button class="btn btn-primary" onclick="createBackup()" id="backup-btn">立即备份</button>
+        </div>
+        <div class="card">
+            <div class="card-title">恢复数据</div>
+            <p class="text-muted" style="margin-bottom:16px;">从备份文件恢复数据，将覆盖当前数据。</p>
+            <label class="btn btn-warning" style="cursor:pointer;">
+                选择备份文件恢复
+                <input type="file" id="restore-file" accept=".zip" style="display:none;" onchange="restoreBackup()">
+            </label>
+        </div>
+    </div>
+    <div class="card" style="margin-top:16px;">
+        <div class="card-title">备份历史</div>
+        <div id="backup-list">
+            <div class="text-center" style="padding:20px;color:#999;">加载中...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var configData = {};
+var CONFIG_LABELS = {
+    'system_name': '系统名称',
+    'school_name': '学校名称',
+    'default_password': '默认密码',
+    'max_photo_count': '每资产最大照片数',
+    'max_photo_size_mb': '单张照片最大(MB)',
+    'password_min_length': '密码最小长度'
+};
+
+var CAS_KEYS = [
+    'cas_enabled', 'cas_server_url', 'cas_service_url', 'cas_validate_url',
+    'cas_attr_username', 'cas_attr_realname', 'cas_attr_dept',
+    'cas_attr_phone', 'cas_attr_email', 'cas_default_role',
+    'cas_auto_update_info', 'cas_verify_ssl'
+];
+var CAS_LABELS = {
+    'cas_enabled': '启用CAS单点登录',
+    'cas_server_url': 'CAS服务器地址',
+    'cas_service_url': '本系统访问地址',
+    'cas_validate_url': 'Ticket验证路径',
+    'cas_attr_username': '用户名属性字段',
+    'cas_attr_realname': '真实姓名属性字段',
+    'cas_attr_dept': '部门属性字段',
+    'cas_attr_phone': '手机号属性字段',
+    'cas_attr_email': '邮箱属性字段',
+    'cas_default_role': '默认角色代码',
+    'cas_auto_update_info': '自动更新用户信息',
+    'cas_verify_ssl': '验证SSL证书'
+};
+var CAS_DESCS = {
+    'cas_enabled': '设为1启用，0禁用。启用后普通用户将通过统一身份认证登录',
+    'cas_server_url': '如 https://cas.school.edu.cn/cas',
+    'cas_service_url': '如 http://asset.school.edu.cn（不含末尾/）',
+    'cas_validate_url': '通常为 /serviceValidate 或 /p3/serviceValidate',
+    'cas_attr_username': 'CAS返回的用户名属性名，通常为 uid',
+    'cas_attr_realname': 'CAS返回的姓名属性名，通常为 cn',
+    'cas_attr_dept': 'CAS返回的部门属性名，通常为 departmentName',
+    'cas_attr_phone': 'CAS返回的手机号属性名，通常为 mobile',
+    'cas_attr_email': 'CAS返回的邮箱属性名，通常为 mail',
+    'cas_default_role': '无部门映射时分配的角色代码，通常为 user',
+    'cas_auto_update_info': '设为1则每次CAS登录时更新用户信息',
+    'cas_verify_ssl': '设为1验证CAS服务器SSL证书（生产环境建议开启）'
+};
+
+var rolesCache = [];
+
+document.addEventListener('DOMContentLoaded', function() {
+    loadConfig();
+});
+
+function switchConfigTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    if (tab === 'config') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-config').style.display = '';
+    } else if (tab === 'cas') {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-cas').style.display = '';
+        loadCasConfig();
+        loadMappings();
+        loadRoles();
+    } else {
+        document.querySelector('.tab-btn:nth-child(3)').classList.add('active');
+        document.getElementById('tab-backup').style.display = '';
+        loadBackups();
+    }
+}
+
+function loadConfig() {
+    fetch('/api/config').then(r => r.json()).then(res => {
+        configData = res.data || {};
+        var container = document.getElementById('config-list');
+        var html = '';
+        for (var key in configData) {
+            if (CAS_KEYS.indexOf(key) !== -1) continue;
+            var label = CONFIG_LABELS[key] || key;
+            var desc = configData[key].desc || '';
+            var value = configData[key].value || '';
+            html += '<div class="config-item">';
+            html += '<div class="config-label">' + label;
+            if (desc) html += '<div class="config-desc">' + desc + '</div>';
+            html += '</div>';
+            html += '<div class="config-value"><input type="text" class="form-input" name="config_' + key + '" value="' + value + '" data-key="' + key + '"></div>';
+            html += '</div>';
+        }
+        container.innerHTML = html || '<div class="text-center" style="padding:20px;color:#999;">暂无配置项</div>';
+    });
+}
+
+function loadCasConfig() {
+    fetch('/api/config').then(r => r.json()).then(res => {
+        var data = res.data || {};
+        var container = document.getElementById('cas-config-list');
+        var html = '';
+        CAS_KEYS.forEach(function(key) {
+            var item = data[key];
+            var value = item ? item.value : '';
+            var label = CAS_LABELS[key] || key;
+            var desc = CAS_DESCS[key] || '';
+            html += '<div class="config-item">';
+            html += '<div class="config-label">' + label;
+            if (desc) html += '<div class="config-desc">' + desc + '</div>';
+            html += '</div>';
+            html += '<div class="config-value"><input type="text" class="form-input" value="' + (value || '') + '" data-key="' + key + '"></div>';
+            html += '</div>';
+        });
+        container.innerHTML = html;
+    });
+}
+
+function saveCasConfig() {
+    var inputs = document.querySelectorAll('#cas-config-list input[data-key]');
+    var data = {};
+    inputs.forEach(function(input) { data[input.dataset.key] = input.value; });
+
+    fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast('CAS配置已保存'); }
+    });
+}
+
+function saveConfig() {
+    var inputs = document.querySelectorAll('#config-list input[data-key]');
+    var data = {};
+    inputs.forEach(input => { data[input.dataset.key] = input.value; });
+
+    fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); }
+    });
+}
+
+/* ===== 部门-角色映射管理 ===== */
+function loadRoles() {
+    if (rolesCache.length > 0) return;
+    fetch('/api/roles').then(r => r.json()).then(res => {
+        rolesCache = (res.data || []).filter(function(r) {
+            return ['system_admin','security_admin','auditor'].indexOf(r.role_code) === -1;
+        });
+    });
+}
+
+function loadMappings() {
+    fetch('/api/dept_role_mapping').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var container = document.getElementById('mapping-list');
+        if (list.length === 0) {
+            container.innerHTML = '<div class="text-center" style="padding:20px;color:#999;">暂无映射规则，CAS新用户将使用默认角色</div>';
+            return;
+        }
+        var html = '<table class="data-table"><thead><tr><th>部门匹配模式</th><th>分配角色</th><th>优先级</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+        list.forEach(function(m) {
+            html += '<tr>';
+            html += '<td><code>' + m.dept_name_pattern + '</code></td>';
+            html += '<td>' + (m.role_name || '-') + '</td>';
+            html += '<td>' + m.priority + '</td>';
+            html += '<td>' + (m.is_enabled ? '<span class="badge badge-success">启用</span>' : '<span class="badge badge-default">禁用</span>') + '</td>';
+            html += '<td>';
+            html += '<button class="btn btn-sm btn-outline" onclick="editMapping(' + m.id + ',\'' + m.dept_name_pattern.replace(/'/g, "\\'") + '\',' + m.role_id + ',' + m.priority + ',' + m.is_enabled + ')">编辑</button> ';
+            html += '<button class="btn btn-sm btn-danger" onclick="deleteMapping(' + m.id + ')">删除</button>';
+            html += '</td></tr>';
+        });
+        html += '</tbody></table>';
+        container.innerHTML = html;
+    });
+}
+
+function showAddMapping() {
+    document.getElementById('mapping-modal-title').textContent = '新增映射规则';
+    document.getElementById('mapping-id').value = '';
+    document.getElementById('mapping-pattern').value = '';
+    document.getElementById('mapping-priority').value = '0';
+    populateRoleSelect('');
+    document.getElementById('mapping-modal').style.display = 'flex';
+}
+
+function editMapping(id, pattern, roleId, priority, isEnabled) {
+    document.getElementById('mapping-modal-title').textContent = '编辑映射规则';
+    document.getElementById('mapping-id').value = id;
+    document.getElementById('mapping-pattern').value = pattern;
+    document.getElementById('mapping-priority').value = priority;
+    populateRoleSelect(roleId);
+    document.getElementById('mapping-modal').style.display = 'flex';
+}
+
+function populateRoleSelect(selectedId) {
+    var sel = document.getElementById('mapping-role');
+    sel.innerHTML = '<option value="">请选择角色</option>';
+    rolesCache.forEach(function(r) {
+        sel.innerHTML += '<option value="' + r.id + '"' + (r.id == selectedId ? ' selected' : '') + '>' + r.role_name + ' (' + r.role_code + ')</option>';
+    });
+}
+
+function closeMappingModal() {
+    document.getElementById('mapping-modal').style.display = 'none';
+}
+
+function saveMapping() {
+    var id = document.getElementById('mapping-id').value;
+    var pattern = document.getElementById('mapping-pattern').value.trim();
+    var roleId = document.getElementById('mapping-role').value;
+    var priority = parseInt(document.getElementById('mapping-priority').value) || 0;
+    if (!pattern || !roleId) { showToast('请填写部门匹配模式和角色', 'error'); return; }
+
+    var url = id ? '/api/dept_role_mapping/' + id : '/api/dept_role_mapping';
+    var method = id ? 'PUT' : 'POST';
+    fetch(url, {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dept_name_pattern: pattern, role_id: parseInt(roleId), priority: priority, is_enabled: 1 })
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeMappingModal(); loadMappings(); }
+    });
+}
+
+function deleteMapping(id) {
+    if (!confirm('确定删除此映射规则？')) return;
+    fetch('/api/dept_role_mapping/' + id, { method: 'DELETE' }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); loadMappings(); }
+    });
+}
+
+function createBackup() {
+    var btn = document.getElementById('backup-btn');
+    btn.disabled = true;
+    btn.textContent = '备份中...';
+    fetch('/api/backup', { method: 'POST' }).then(r => r.json()).then(res => {
+        btn.disabled = false;
+        btn.textContent = '立即备份';
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); loadBackups(); }
+    }).catch(() => {
+        btn.disabled = false;
+        btn.textContent = '立即备份';
+        showToast('备份失败', 'error');
+    });
+}
+
+function loadBackups() {
+    fetch('/api/backups').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var container = document.getElementById('backup-list');
+        if (list.length === 0) {
+            container.innerHTML = '<div class="text-center" style="padding:20px;color:#999;">暂无备份</div>';
+            return;
+        }
+        container.innerHTML = list.map(b => {
+            var sizeMB = (b.size / 1024 / 1024).toFixed(2);
+            return '<div class="backup-item">' +
+                '<div class="backup-info"><div class="filename">' + b.filename + '</div>' +
+                '<div class="meta">' + b.created_at + ' | ' + sizeMB + ' MB</div></div>' +
+                '<a href="/api/backups/' + b.filename + '/download" class="btn btn-sm btn-outline">下载</a>' +
+                '</div>';
+        }).join('');
+    });
+}
+
+function restoreBackup() {
+    var fileInput = document.getElementById('restore-file');
+    var file = fileInput.files[0];
+    if (!file) return;
+    if (!confirm('恢复将覆盖当前所有数据，确定继续吗？')) { fileInput.value = ''; return; }
+
+    var formData = new FormData();
+    formData.append('file', file);
+    fetch('/api/restore', { method: 'POST', body: formData }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); setTimeout(() => location.reload(), 1500); }
+        fileInput.value = '';
+    });
+}
+</script>
+{% endblock %}

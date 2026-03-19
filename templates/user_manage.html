@@ -1,0 +1,241 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>用户管理</h2>
+</div>
+
+<div class="filter-bar">
+    <input type="text" id="user-keyword" class="form-input form-input-sm" placeholder="搜索账号/姓名"
+           onkeyup="if(event.key==='Enter')loadUsers()">
+    <button class="btn btn-sm btn-primary" onclick="loadUsers()">搜索</button>
+</div>
+
+<div class="action-bar">
+    <button class="btn btn-primary" onclick="showAddUserForm()">新增用户</button>
+    <button class="btn btn-success" onclick="document.getElementById('import-file').click()">导入用户</button>
+    <input type="file" id="import-file" accept=".xlsx,.xls" style="display:none" onchange="importUsers(this)">
+    <a href="/api/users/export" class="btn btn-outline">导出用户</a>
+</div>
+
+<table class="data-table">
+    <thead>
+        <tr>
+            <th>账号</th>
+            <th>姓名</th>
+            <th>角色</th>
+            <th>所属部门</th>
+            <th>电话</th>
+            <th>状态</th>
+            <th>最后登录</th>
+            <th>操作</th>
+        </tr>
+    </thead>
+    <tbody id="users-tbody">
+        <tr><td colspan="8" class="text-center">加载中...</td></tr>
+    </tbody>
+</table>
+<div class="pagination" id="user-pagination"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var allRoles = [];
+var allDepts = [];
+var userPage = 1;
+
+document.addEventListener('DOMContentLoaded', function() {
+    Promise.all([
+        fetch('/api/departments').then(r => r.json()),
+        fetch('/api/roles_list').then(r => r.json())
+    ]).then(([deptRes, roleRes]) => {
+        allDepts = deptRes.data || [];
+        allRoles = roleRes.data || [];
+        loadUsers();
+    });
+});
+
+function loadUsers(page) {
+    userPage = page || 1;
+    var params = new URLSearchParams();
+    params.set('page', userPage);
+    params.set('limit', 20);
+    var kw = document.getElementById('user-keyword').value;
+    if (kw) params.set('keyword', kw);
+
+    fetch('/api/users?' + params.toString()).then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var total = res.count || 0;
+        var tbody = document.getElementById('users-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center">暂无用户</td></tr>';
+            document.getElementById('user-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(u => {
+            var statusHtml = u.status === 1
+                ? '<span class="status-tag status-在用">启用</span>'
+                : '<span class="status-tag status-报废">禁用</span>';
+            return `<tr>
+                <td>${u.username}</td>
+                <td>${u.real_name}</td>
+                <td><span class="role-tag">${u.role_name}</span></td>
+                <td>${u.dept_name || '-'}</td>
+                <td>${u.phone || '-'}</td>
+                <td>${statusHtml}</td>
+                <td>${u.last_login_at || '从未登录'}</td>
+                <td>
+                    <button class="btn btn-xs btn-primary" onclick='showEditUserForm(${JSON.stringify(u).replace(/'/g,"&#39;")})'>编辑</button>
+                    <button class="btn btn-xs btn-warning" onclick="resetPassword(${u.id},'${u.username}')">重置密码</button>
+                    <button class="btn btn-xs ${u.status===1?'btn-danger':'btn-success'}" onclick="toggleStatus(${u.id})">${u.status===1?'禁用':'启用'}</button>
+                </td>
+            </tr>`;
+        }).join('');
+        renderUserPagination(total, userPage, 20);
+    });
+}
+
+function renderUserPagination(total, page, limit) {
+    var totalPages = Math.ceil(total / limit);
+    var el = document.getElementById('user-pagination');
+    if (totalPages <= 1) { el.innerHTML = ''; return; }
+    var html = '<span class="page-info">共 ' + total + ' 条</span>';
+    html += '<button class="page-btn" onclick="loadUsers(1)" '+(page<=1?'disabled':'')+'>&laquo;</button>';
+    html += '<button class="page-btn" onclick="loadUsers('+(page-1)+')" '+(page<=1?'disabled':'')+'>&lsaquo;</button>';
+    var start = Math.max(1, page - 2), end = Math.min(totalPages, page + 2);
+    for (var i = start; i <= end; i++) {
+        html += '<button class="page-btn '+(i===page?'active':'')+'" onclick="loadUsers('+i+')">'+i+'</button>';
+    }
+    html += '<button class="page-btn" onclick="loadUsers('+(page+1)+')" '+(page>=totalPages?'disabled':'')+'>&rsaquo;</button>';
+    html += '<button class="page-btn" onclick="loadUsers('+totalPages+')" '+(page>=totalPages?'disabled':'')+'>&raquo;</button>';
+    el.innerHTML = html;
+}
+
+function getRoleOptions(selectedId) {
+    return allRoles.map(r => '<option value="'+r.id+'" '+(r.id==selectedId?'selected':'')+'>'+r.role_name+'</option>').join('');
+}
+
+function getDeptOptions(selected) {
+    return '<option value="">无</option>' + allDepts.map(d =>
+        '<option value="'+d.id+'" '+(d.id==selected?'selected':'')+'>'+d.name+'</option>'
+    ).join('');
+}
+
+function showAddUserForm() {
+    var html = `
+        <form id="user-form">
+            <div class="form-row">
+                <div class="form-group"><label>登录账号 <span class="required">*</span></label>
+                    <input type="text" name="username" class="form-input" required></div>
+                <div class="form-group"><label>真实姓名 <span class="required">*</span></label>
+                    <input type="text" name="real_name" class="form-input" required></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>角色 <span class="required">*</span></label>
+                    <select name="role_id" class="form-input">${getRoleOptions()}</select></div>
+                <div class="form-group"><label>所属部门</label>
+                    <select name="department_id" class="form-input">${getDeptOptions()}</select></div>
+            </div>
+            <div class="form-group"><label>联系电话</label>
+                <input type="text" name="phone" class="form-input"></div>
+            <p class="text-muted">初始密码将使用系统默认密码，首次登录需修改</p>
+            <button type="button" class="btn btn-primary" onclick="submitAddUser()">添加用户</button>
+        </form>
+    `;
+    openModal('新增用户', html);
+}
+
+function submitAddUser() {
+    var form = document.getElementById('user-form');
+    var data = {
+        username: form.username.value,
+        real_name: form.real_name.value,
+        role_id: parseInt(form.role_id.value),
+        department_id: form.department_id.value || null,
+        phone: form.phone.value
+    };
+    fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadUsers(); }
+    });
+}
+
+function showEditUserForm(u) {
+    var html = `
+        <form id="edit-user-form">
+            <div class="form-group"><label>账号</label>
+                <input type="text" class="form-input" value="${u.username}" disabled></div>
+            <div class="form-row">
+                <div class="form-group"><label>真实姓名</label>
+                    <input type="text" name="real_name" class="form-input" value="${u.real_name}"></div>
+                <div class="form-group"><label>角色</label>
+                    <select name="role_id" class="form-input">${getRoleOptions(u.role_id)}</select></div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label>所属部门</label>
+                    <select name="department_id" class="form-input">${getDeptOptions(u.department_id)}</select></div>
+                <div class="form-group"><label>联系电话</label>
+                    <input type="text" name="phone" class="form-input" value="${u.phone||''}"></div>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="submitEditUser(${u.id})">保存修改</button>
+        </form>
+    `;
+    openModal('编辑用户', html);
+}
+
+function submitEditUser(uid) {
+    var form = document.getElementById('edit-user-form');
+    var data = {
+        real_name: form.real_name.value,
+        role_id: parseInt(form.role_id.value),
+        department_id: form.department_id.value || null,
+        phone: form.phone.value
+    };
+    fetch('/api/users/' + uid, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadUsers(userPage); }
+    });
+}
+
+function resetPassword(uid, username) {
+    if (!confirm('确定将用户 ' + username + ' 的密码重置为默认密码吗？')) return;
+    fetch('/api/users/' + uid + '/reset_password', { method: 'POST' })
+    .then(r => r.json()).then(res => { showToast(res.msg); });
+}
+
+function toggleStatus(uid) {
+    fetch('/api/users/' + uid + '/toggle_status', { method: 'POST' })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); loadUsers(userPage); }
+    });
+}
+
+function importUsers(input) {
+    if (!input.files[0]) return;
+    var formData = new FormData();
+    formData.append('file', input.files[0]);
+    fetch('/api/users/import', { method: 'POST', body: formData })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else {
+            var msg = res.msg;
+            if (res.data && res.data.errors && res.data.errors.length) {
+                msg += '\n失败: ' + res.data.errors.join('\n');
+            }
+            showToast(msg);
+            loadUsers();
+        }
+        input.value = '';
+    });
+}
+</script>
+{% endblock %}

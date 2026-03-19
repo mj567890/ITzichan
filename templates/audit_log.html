@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>审计日志</h2>
+</div>
+
+<div class="filter-bar">
+    <input type="text" id="log-username" class="form-input form-input-sm" placeholder="操作人账号/姓名">
+    <select id="log-action-type" class="form-input form-input-sm">
+        <option value="">全部操作类型</option>
+    </select>
+    <input type="date" id="log-date-from" class="form-input form-input-sm">
+    <span style="color:#999;">至</span>
+    <input type="date" id="log-date-to" class="form-input form-input-sm">
+    <button class="btn btn-sm btn-primary" onclick="loadLogs()">查询</button>
+    <button class="btn btn-sm btn-outline" onclick="exportLogs()">导出Excel</button>
+</div>
+
+<table class="data-table">
+    <thead>
+        <tr>
+            <th>ID</th>
+            <th>操作人</th>
+            <th>操作类型</th>
+            <th>操作内容</th>
+            <th>目标</th>
+            <th>IP地址</th>
+            <th>结果</th>
+            <th>操作时间</th>
+            <th>操作</th>
+        </tr>
+    </thead>
+    <tbody id="logs-tbody">
+        <tr><td colspan="9" class="text-center">加载中...</td></tr>
+    </tbody>
+</table>
+<div class="pagination" id="log-pagination"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var logPage = 1;
+
+document.addEventListener('DOMContentLoaded', function() {
+    fetch('/api/audit_logs/action_types').then(r => r.json()).then(res => {
+        var types = res.data || [];
+        var sel = document.getElementById('log-action-type');
+        types.forEach(t => { sel.innerHTML += '<option value="' + t + '">' + t + '</option>'; });
+    });
+    loadLogs();
+});
+
+function getFilterParams() {
+    var params = new URLSearchParams();
+    var username = document.getElementById('log-username').value;
+    var actionType = document.getElementById('log-action-type').value;
+    var dateFrom = document.getElementById('log-date-from').value;
+    var dateTo = document.getElementById('log-date-to').value;
+    if (username) params.set('username', username);
+    if (actionType) params.set('action_type', actionType);
+    if (dateFrom) params.set('date_from', dateFrom);
+    if (dateTo) params.set('date_to', dateTo);
+    return params;
+}
+
+function loadLogs(page) {
+    logPage = page || 1;
+    var params = getFilterParams();
+    params.set('page', logPage);
+    params.set('limit', 20);
+
+    fetch('/api/audit_logs?' + params.toString()).then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var total = res.count || 0;
+        var tbody = document.getElementById('logs-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center">暂无日志</td></tr>';
+            document.getElementById('log-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(l => {
+            var resultClass = l.result === '成功' ? 'status-在用' : 'status-报废';
+            var diffBtn = (l.old_value || l.new_value) ?
+                `<button class="btn btn-xs btn-outline" onclick="showDiff(${l.id})">查看变更</button>` : '-';
+            return `<tr>
+                <td>${l.id}</td>
+                <td>${l.real_name || l.username}</td>
+                <td>${l.action_type}</td>
+                <td title="${l.action_detail}">${l.action_detail.substring(0,40)}${l.action_detail.length>40?'...':''}</td>
+                <td>${l.target_type ? (l.target_type + (l.target_id ? '#'+l.target_id : '')) : '-'}</td>
+                <td>${l.ip_address || '-'}</td>
+                <td><span class="status-tag ${resultClass}">${l.result}</span></td>
+                <td>${l.created_at || '-'}</td>
+                <td>${diffBtn}</td>
+            </tr>`;
+        }).join('');
+        renderLogPagination(total, logPage, 20);
+    });
+}
+
+function renderLogPagination(total, page, limit) {
+    var totalPages = Math.ceil(total / limit);
+    var el = document.getElementById('log-pagination');
+    if (totalPages <= 1) { el.innerHTML = ''; return; }
+    var html = '<span class="page-info">共 ' + total + ' 条</span>';
+    html += '<button class="page-btn" onclick="loadLogs(1)" '+(page<=1?'disabled':'')+'>&laquo;</button>';
+    html += '<button class="page-btn" onclick="loadLogs('+(page-1)+')" '+(page<=1?'disabled':'')+'>&lsaquo;</button>';
+    var start = Math.max(1, page - 2), end = Math.min(totalPages, page + 2);
+    for (var i = start; i <= end; i++) {
+        html += '<button class="page-btn '+(i===page?'active':'')+'" onclick="loadLogs('+i+')">'+i+'</button>';
+    }
+    html += '<button class="page-btn" onclick="loadLogs('+(page+1)+')" '+(page>=totalPages?'disabled':'')+'>&rsaquo;</button>';
+    html += '<button class="page-btn" onclick="loadLogs('+totalPages+')" '+(page>=totalPages?'disabled':'')+'>&raquo;</button>';
+    el.innerHTML = html;
+}
+
+function exportLogs() {
+    var params = getFilterParams();
+    window.open('/api/audit_logs/export?' + params.toString());
+}
+
+function showDiff(logId) {
+    fetch('/api/audit_logs/' + logId + '/diff').then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); return; }
+        var d = res.data;
+        if (!d.has_diff) {
+            showToast('该操作无字段级变更记录', 'info');
+            return;
+        }
+        var html = '<div style="margin-bottom:12px;">';
+        html += '<p><strong>操作：</strong>' + (d.action_type || '') + ' - ' + (d.action_detail || '') + '</p>';
+        html += '<p><strong>操作人：</strong>' + (d.real_name || d.username || '') + '</p>';
+        html += '<p><strong>时间：</strong>' + (d.created_at || '') + '</p>';
+        html += '</div>';
+        html += '<table class="data-table" style="box-shadow:none;font-size:13px;">';
+        html += '<thead><tr><th>字段</th><th>变更前</th><th>变更后</th></tr></thead><tbody>';
+        d.changes.forEach(function(c) {
+            var oldV = c.old_value !== null && c.old_value !== undefined ? String(c.old_value) : '-';
+            var newV = c.new_value !== null && c.new_value !== undefined ? String(c.new_value) : '-';
+            html += '<tr>';
+            html += '<td style="font-weight:bold;white-space:nowrap;">' + c.label + '</td>';
+            html += '<td style="background:#fff1f0;color:#cf1322;">' + oldV + '</td>';
+            html += '<td style="background:#f6ffed;color:#389e0d;">' + newV + '</td>';
+            html += '</tr>';
+        });
+        html += '</tbody></table>';
+        openModal('变更详情 #' + logId, html);
+    });
+}
+</script>
+{% endblock %}

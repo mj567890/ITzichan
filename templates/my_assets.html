@@ -1,0 +1,247 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>我的资产</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchTab('assets')">资产列表</button>
+    <button class="tab-btn" onclick="switchTab('repairs')">我的报修记录</button>
+</div>
+
+<div id="tab-assets" class="tab-content active">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>资产编号</th>
+                <th>设备分类</th>
+                <th>品牌型号</th>
+                <th>所在位置</th>
+                <th>状态</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="assets-tbody">
+            <tr><td colspan="6" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<div id="tab-repairs" class="tab-content" style="display:none;">
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>报修单号</th>
+                <th>资产编号</th>
+                <th>设备分类</th>
+                <th>故障描述</th>
+                <th>提交时间</th>
+                <th>处理状态</th>
+                <th>维修结果</th>
+            </tr>
+        </thead>
+        <tbody id="repairs-tbody">
+            <tr><td colspan="7" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function switchTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => { c.style.display = 'none'; c.classList.remove('active'); });
+    if (tab === 'assets') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-assets').style.display = '';
+    } else {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-repairs').style.display = '';
+        loadRepairs();
+    }
+}
+
+function catName(a) {
+    var parts = [];
+    if (a.category1_name) parts.push(a.category1_name);
+    if (a.category2_name) parts.push(a.category2_name);
+    return parts.join(' / ') || '-';
+}
+
+function loadAssets() {
+    fetch('/api/my_assets').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var tbody = document.getElementById('assets-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center">暂无资产</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(a => `
+            <tr>
+                <td>${a.asset_code}</td>
+                <td>${catName(a)}</td>
+                <td>${a.brand_model || '-'}</td>
+                <td>${a.location || '-'}</td>
+                <td><span class="status-tag status-${a.status}">${a.status}</span></td>
+                <td>
+                    <button class="btn btn-xs btn-primary" onclick="showChangeForm(${a.id}, '${a.asset_code}')">变动申请</button>
+                    <button class="btn btn-xs btn-warning" onclick="showRepairForm(${a.id}, '${a.asset_code}')">报修</button>
+                </td>
+            </tr>
+        `).join('');
+    });
+}
+
+function loadRepairs() {
+    fetch('/api/my_repairs').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var tbody = document.getElementById('repairs-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center">暂无报修记录</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(r => `
+            <tr>
+                <td>${r.repair_code}</td>
+                <td>${r.asset_code}</td>
+                <td>${catName(r)}</td>
+                <td title="${r.fault_description}">${r.fault_description.substring(0,30)}${r.fault_description.length>30?'...':''}</td>
+                <td>${r.created_at || '-'}</td>
+                <td><span class="status-tag status-${r.status}">${r.status}</span></td>
+                <td>${r.repair_result || '-'}</td>
+            </tr>
+        `).join('');
+    });
+}
+
+function showChangeForm(assetId, assetCode) {
+    var html = `
+        <form id="change-form">
+            <p>资产：<strong>${assetCode}</strong></p>
+            <div class="form-group">
+                <label>变动类型 <span class="required">*</span></label>
+                <select name="change_type" class="form-input" required onchange="onChangeTypeSwitch(this.value)">
+                    <option value="">请选择</option>
+                    <option value="转移">转移（调拨到其他人/部门）</option>
+                    <option value="归还">归还（退回闲置）</option>
+                    <option value="报废">报废申请</option>
+                </select>
+            </div>
+            <div id="transfer-fields" style="display:none;">
+                <div class="form-group">
+                    <label>接收人</label>
+                    <input type="text" name="receiver_name" class="form-input" placeholder="接收人姓名">
+                    <input type="hidden" name="receiver_id">
+                </div>
+                <div class="form-group">
+                    <label>调入部门</label>
+                    <select name="new_department_id" class="form-input" id="change-dept-select">
+                        <option value="">请选择部门</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>新存放位置</label>
+                    <input type="text" name="new_location" class="form-input" placeholder="新位置">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>备注</label>
+                <textarea name="remarks" class="form-input" rows="3"></textarea>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="submitChange(${assetId})">提交申请</button>
+        </form>
+    `;
+    openModal('提交资产变动申请', html);
+    // 加载部门列表
+    apiGet('/api/departments').then(function(res) {
+        if (res.code === 0 && res.data) {
+            var sel = document.getElementById('change-dept-select');
+            if (sel) {
+                res.data.forEach(function(d) {
+                    var opt = document.createElement('option');
+                    opt.value = d.id;
+                    opt.textContent = d.name;
+                    sel.appendChild(opt);
+                });
+            }
+        }
+    }).catch(function(){});
+}
+
+function onChangeTypeSwitch(type) {
+    var fields = document.getElementById('transfer-fields');
+    if (fields) fields.style.display = type === '转移' ? '' : 'none';
+}
+
+function submitChange(assetId) {
+    var form = document.getElementById('change-form');
+    var data = {
+        asset_id: assetId,
+        change_type: form.change_type.value,
+        receiver_name: form.receiver_name ? form.receiver_name.value : '',
+        receiver_id: form.receiver_id ? form.receiver_id.value : '',
+        new_department_id: form.new_department_id ? form.new_department_id.value : '',
+        new_location: form.new_location ? form.new_location.value : '',
+        remarks: form.remarks.value
+    };
+    if (!data.change_type) { showToast('请选择变动类型', 'error'); return; }
+
+    fetch('/api/change_request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast('申请提交成功'); closeModal(); }
+    });
+}
+
+function showRepairForm(assetId, assetCode) {
+    var html = `
+        <form id="repair-form" enctype="multipart/form-data">
+            <p>资产：<strong>${assetCode}</strong></p>
+            <div class="form-group">
+                <label>故障描述 <span class="required">*</span></label>
+                <textarea name="fault_description" class="form-input" rows="3" required placeholder="请详细描述故障现象"></textarea>
+            </div>
+            <div class="form-group">
+                <label>故障发生时间</label>
+                <input type="datetime-local" name="fault_time" class="form-input">
+            </div>
+            <div class="form-group">
+                <label>故障照片</label>
+                <input type="file" name="photo" class="form-input" accept="image/*">
+            </div>
+            <div class="form-group">
+                <label>联系电话</label>
+                <input type="text" name="contact_phone" class="form-input" placeholder="方便维修人员联系">
+            </div>
+            <button type="button" class="btn btn-primary" onclick="submitRepair(${assetId})">提交报修</button>
+        </form>
+    `;
+    openModal('报修申请', html);
+}
+
+function submitRepair(assetId) {
+    var form = document.getElementById('repair-form');
+    if (!form.fault_description.value.trim()) { showToast('请填写故障描述', 'error'); return; }
+    var formData = new FormData();
+    formData.append('asset_id', assetId);
+    formData.append('fault_description', form.fault_description.value);
+    formData.append('fault_time', form.fault_time.value);
+    formData.append('contact_phone', form.contact_phone.value);
+    var photoFile = form.photo.files[0];
+    if (photoFile) formData.append('photo', photoFile);
+
+    fetch('/api/repair_request', { method: 'POST', body: formData })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast('报修提交成功，单号：' + res.data.repair_code); closeModal(); loadAssets(); }
+    });
+}
+
+document.addEventListener('DOMContentLoaded', loadAssets);
+</script>
+{% endblock %}

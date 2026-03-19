@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>设备分类管理</h2>
+</div>
+
+<div class="action-bar">
+    <button class="btn btn-primary" onclick="showAddCatForm(0)">新增一级分类</button>
+    <button class="btn btn-success" onclick="document.getElementById('cat-import-file').click()">导入分类</button>
+    <input type="file" id="cat-import-file" accept=".xlsx,.xls" style="display:none" onchange="importCats(this)">
+    <a href="/api/categories/export" class="btn btn-outline">导出分类</a>
+</div>
+
+<div class="tree-panel" id="cat-tree-container">
+    <div class="text-center" style="padding:20px;color:#999;">加载中...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', loadCatTree);
+
+function loadCatTree() {
+    fetch('/api/categories/tree').then(r => r.json()).then(res => {
+        var tree = res.data || [];
+        var container = document.getElementById('cat-tree-container');
+        if (tree.length === 0) {
+            container.innerHTML = '<div class="text-center" style="padding:20px;color:#999;">暂无分类数据</div>';
+            return;
+        }
+        container.innerHTML = renderCatTree(tree, 1);
+    });
+}
+
+function renderCatTree(nodes, level) {
+    var html = '';
+    nodes.forEach(n => {
+        var hasChildren = n.children && n.children.length > 0;
+        html += '<div class="tree-node">';
+        html += '<div class="node-label">';
+        if (hasChildren) {
+            html += '<span class="tree-toggle" onclick="toggleCatChildren(this)">[-]</span> ';
+        } else {
+            html += '<span style="width:24px;display:inline-block;"></span>';
+        }
+        html += '<strong>' + n.title + '</strong>';
+        html += ' <span class="text-muted">(ID:' + n.id + ')</span>';
+        if (level === 1) {
+            html += ' <button class="btn btn-xs btn-primary" onclick="showAddCatForm(' + n.id + ')">添加子分类</button>';
+        }
+        html += ' <button class="btn btn-xs btn-outline" onclick="showEditCatForm(' + n.id + ',\'' + n.title.replace(/'/g,"\\'") + '\',' + (n.sort_order||0) + ')">编辑</button>';
+        html += ' <button class="btn btn-xs btn-danger" onclick="deleteCat(' + n.id + ')">删除</button>';
+        html += '</div>';
+        if (hasChildren) {
+            html += '<div class="tree-children">' + renderCatTree(n.children, level + 1) + '</div>';
+        }
+        html += '</div>';
+    });
+    return html;
+}
+
+function toggleCatChildren(el) {
+    var childrenDiv = el.closest('.tree-node').querySelector('.tree-children');
+    if (!childrenDiv) return;
+    if (childrenDiv.style.display === 'none') {
+        childrenDiv.style.display = '';
+        el.textContent = '[-]';
+    } else {
+        childrenDiv.style.display = 'none';
+        el.textContent = '[+]';
+    }
+}
+
+function showAddCatForm(parentId) {
+    var title = parentId === 0 ? '新增一级分类' : '新增二级分类';
+    var html = `
+        <form id="cat-form">
+            <div class="form-group"><label>分类名称 <span class="required">*</span></label>
+                <input type="text" name="name" class="form-input" required></div>
+            <div class="form-group"><label>排序号</label>
+                <input type="number" name="sort_order" class="form-input" value="0"></div>
+            <button type="button" class="btn btn-primary" onclick="submitCat('/api/categories','POST',${parentId})">添加</button>
+        </form>
+    `;
+    openModal(title, html);
+}
+
+function showEditCatForm(id, name, sortOrder) {
+    var html = `
+        <form id="cat-form">
+            <div class="form-group"><label>分类名称 <span class="required">*</span></label>
+                <input type="text" name="name" class="form-input" value="${name}" required></div>
+            <div class="form-group"><label>排序号</label>
+                <input type="number" name="sort_order" class="form-input" value="${sortOrder}"></div>
+            <button type="button" class="btn btn-primary" onclick="submitCat('/api/categories/${id}','PUT',0)">保存</button>
+        </form>
+    `;
+    openModal('编辑分类', html);
+}
+
+function submitCat(url, method, parentId) {
+    var form = document.getElementById('cat-form');
+    var data = {
+        name: form.name.value,
+        sort_order: parseInt(form.sort_order.value) || 0
+    };
+    if (method === 'POST') data.parent_id = parentId;
+    if (!data.name.trim()) { showToast('分类名称不能为空', 'error'); return; }
+
+    fetch(url, {
+        method: method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadCatTree(); }
+    });
+}
+
+function deleteCat(id) {
+    if (!confirm('确定删除该分类？如有子分类或关联资产将无法删除。')) return;
+    fetch('/api/categories/' + id, { method: 'DELETE' }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); loadCatTree(); }
+    });
+}
+
+function importCats(input) {
+    if (!input.files[0]) return;
+    var formData = new FormData();
+    formData.append('file', input.files[0]);
+    fetch('/api/categories/import', { method: 'POST', body: formData })
+    .then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else {
+            var msg = res.msg;
+            if (res.data && res.data.errors && res.data.errors.length) {
+                msg += '\n失败: ' + res.data.errors.join('\n');
+            }
+            showToast(msg);
+            loadCatTree();
+        }
+        input.value = '';
+    });
+}
+</script>
+{% endblock %}

@@ -1,0 +1,523 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>耗材管理</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchConsTab('list')">耗材列表</button>
+    <button class="tab-btn" onclick="switchConsTab('records')">出入库记录</button>
+    <button class="tab-btn" onclick="switchConsTab('alerts')">库存预警</button>
+</div>
+
+<!-- Tab 1: 耗材列表 -->
+<div id="tab-list" class="tab-content active">
+    <div class="filter-bar">
+        <input type="text" id="cons-keyword" class="form-input form-input-sm"
+               placeholder="编号/名称" onkeyup="if(event.key==='Enter')loadConsumableList()">
+        <select id="cons-category" class="form-input form-input-sm" onchange="loadConsumableList()">
+            <option value="">全部类别</option>
+        </select>
+        <button class="btn btn-sm btn-primary" onclick="loadConsumableList()">搜索</button>
+    </div>
+
+    <div class="action-bar">
+        <button class="btn btn-primary" onclick="showAddConsForm()">新增耗材</button>
+        <a href="/api/consumables/export" class="btn btn-outline">导出Excel</a>
+    </div>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>编号</th>
+                <th>名称</th>
+                <th>类别</th>
+                <th>规格</th>
+                <th>单位</th>
+                <th>库存量</th>
+                <th>预警值</th>
+                <th>存放位置</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="cons-list-tbody">
+            <tr><td colspan="9" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+    <div class="pagination" id="cons-pagination"></div>
+</div>
+
+<!-- Tab 2: 出入库记录 -->
+<div id="tab-records" class="tab-content" style="display:none;">
+    <div class="filter-bar">
+        <input type="text" id="rec-keyword" class="form-input form-input-sm"
+               placeholder="耗材名称" onkeyup="if(event.key==='Enter')loadRecords()">
+        <select id="rec-type" class="form-input form-input-sm" onchange="loadRecords()">
+            <option value="">全部类型</option>
+            <option value="入库">入库</option>
+            <option value="出库">出库</option>
+        </select>
+        <input type="date" id="rec-date-from" class="form-input form-input-sm" onchange="loadRecords()">
+        <span style="line-height:32px;">至</span>
+        <input type="date" id="rec-date-to" class="form-input form-input-sm" onchange="loadRecords()">
+        <button class="btn btn-sm btn-primary" onclick="loadRecords()">搜索</button>
+    </div>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>耗材名称</th>
+                <th>类型</th>
+                <th>数量</th>
+                <th>单价</th>
+                <th>操作人</th>
+                <th>领用人/供应商</th>
+                <th>部门/用途</th>
+                <th>日期</th>
+                <th>备注</th>
+            </tr>
+        </thead>
+        <tbody id="rec-list-tbody">
+            <tr><td colspan="9" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+    <div class="pagination" id="rec-pagination"></div>
+</div>
+
+<!-- Tab 3: 库存预警 -->
+<div id="tab-alerts" class="tab-content" style="display:none;">
+    <div id="alerts-container">
+        <p class="text-center" style="padding:40px;color:#999;">加载中...</p>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var consPage = 1;
+var recPage = 1;
+var allSuppliers = [];
+var allUsers = [];
+var allDepartments = [];
+
+document.addEventListener('DOMContentLoaded', function() {
+    // 加载类别下拉
+    apiGet('/api/consumables/categories').then(function(res) {
+        if (res.code !== 0) return;
+        var sel = document.getElementById('cons-category');
+        (res.data || []).forEach(function(cat) {
+            sel.innerHTML += '<option value="' + escapeHtml(cat) + '">' + escapeHtml(cat) + '</option>';
+        });
+    }).catch(function(){});
+
+    // 预加载用户和部门（供出库表单使用）
+    Promise.all([
+        fetch('/api/all_users_simple').then(function(r){ return r.json(); }),
+        fetch('/api/departments').then(function(r){ return r.json(); })
+    ]).then(function(results) {
+        allUsers = results[0].data || [];
+        allDepartments = results[1].data || [];
+    }).catch(function(){});
+
+    loadConsumableList(1);
+});
+
+// ========== Tab 切换 ==========
+function switchConsTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
+    document.querySelectorAll('.tab-content').forEach(function(c) { c.style.display = 'none'; });
+
+    if (tab === 'list') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-list').style.display = '';
+        loadConsumableList();
+    } else if (tab === 'records') {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-records').style.display = '';
+        loadRecords();
+    } else {
+        document.querySelector('.tab-btn:nth-child(3)').classList.add('active');
+        document.getElementById('tab-alerts').style.display = '';
+        loadAlerts();
+    }
+}
+
+// ========== Tab1: 耗材列表 ==========
+function loadConsumableList(page) {
+    consPage = page || 1;
+    var params = new URLSearchParams();
+    params.set('page', consPage);
+    params.set('limit', 20);
+    var keyword = document.getElementById('cons-keyword').value.trim();
+    var category = document.getElementById('cons-category').value;
+    if (keyword) params.set('keyword', keyword);
+    if (category) params.set('category', category);
+
+    apiGet('/api/consumables?' + params.toString()).then(function(res) {
+        var list = res.data || [];
+        var total = res.count || 0;
+        var tbody = document.getElementById('cons-list-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center">暂无数据</td></tr>';
+            document.getElementById('cons-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(function(c) {
+            var stockHtml = c.is_low_stock
+                ? '<span style="color:var(--danger);font-weight:bold">' + c.stock + '</span>'
+                : '' + c.stock;
+            return '<tr>' +
+                '<td>' + escapeHtml(c.item_code) + '</td>' +
+                '<td>' + escapeHtml(c.item_name) + '</td>' +
+                '<td>' + escapeHtml(c.category || '-') + '</td>' +
+                '<td>' + escapeHtml(c.specification || '-') + '</td>' +
+                '<td>' + escapeHtml(c.unit || '-') + '</td>' +
+                '<td>' + stockHtml + '</td>' +
+                '<td>' + (c.min_stock || 0) + '</td>' +
+                '<td>' + escapeHtml(c.location || '-') + '</td>' +
+                '<td>' +
+                    '<button class="btn btn-xs btn-success" onclick="showStockInForm(' + c.id + ',\'' + escapeHtml(c.item_name).replace(/'/g, "\\'") + '\')">入库</button> ' +
+                    '<button class="btn btn-xs btn-warning" onclick="showStockOutForm(' + c.id + ',\'' + escapeHtml(c.item_name).replace(/'/g, "\\'") + '\')">出库</button> ' +
+                    '<button class="btn btn-xs btn-primary" onclick=\'showEditConsForm(' + JSON.stringify(c).replace(/'/g, "&#39;") + ')\'>编辑</button> ' +
+                    '<button class="btn btn-xs btn-danger" onclick="deleteConsumable(' + c.id + ')">删除</button>' +
+                '</td>' +
+            '</tr>';
+        }).join('');
+        renderPagination('cons-pagination', total, consPage, 20, 'loadConsumableList');
+    }).catch(function(){});
+}
+
+// ========== 新增耗材表单 ==========
+function showAddConsForm() {
+    var html = '<form id="cons-form">' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>耗材编号 <span class="required">*</span></label>' +
+                '<input type="text" name="item_code" class="form-input" required></div>' +
+            '<div class="form-group"><label>耗材名称 <span class="required">*</span></label>' +
+                '<input type="text" name="item_name" class="form-input" required></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>类别</label>' +
+                '<input type="text" name="category" class="form-input" placeholder="如：办公耗材、打印耗材"></div>' +
+            '<div class="form-group"><label>规格</label>' +
+                '<input type="text" name="specification" class="form-input"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>单位</label>' +
+                '<input type="text" name="unit" class="form-input" value="个"></div>' +
+            '<div class="form-group"><label>预警库存</label>' +
+                '<input type="number" name="min_stock" class="form-input" value="0" min="0"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>存放位置</label>' +
+                '<input type="text" name="location" class="form-input"></div>' +
+            '<div class="form-group"><label>备注</label>' +
+                '<input type="text" name="notes" class="form-input"></div>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" onclick="submitConsForm(\'/api/consumables\',\'POST\')">添加</button>' +
+    '</form>';
+    openModal('新增耗材', html);
+}
+
+// ========== 编辑耗材表单 ==========
+function showEditConsForm(c) {
+    var html = '<form id="cons-form">' +
+        '<input type="hidden" name="cid" value="' + c.id + '">' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>耗材编号 <span class="required">*</span></label>' +
+                '<input type="text" name="item_code" class="form-input" value="' + escapeHtml(c.item_code) + '" required></div>' +
+            '<div class="form-group"><label>耗材名称 <span class="required">*</span></label>' +
+                '<input type="text" name="item_name" class="form-input" value="' + escapeHtml(c.item_name) + '" required></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>类别</label>' +
+                '<input type="text" name="category" class="form-input" value="' + escapeHtml(c.category || '') + '"></div>' +
+            '<div class="form-group"><label>规格</label>' +
+                '<input type="text" name="specification" class="form-input" value="' + escapeHtml(c.specification || '') + '"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>单位</label>' +
+                '<input type="text" name="unit" class="form-input" value="' + escapeHtml(c.unit || '个') + '"></div>' +
+            '<div class="form-group"><label>预警库存</label>' +
+                '<input type="number" name="min_stock" class="form-input" value="' + (c.min_stock || 0) + '" min="0"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>存放位置</label>' +
+                '<input type="text" name="location" class="form-input" value="' + escapeHtml(c.location || '') + '"></div>' +
+            '<div class="form-group"><label>备注</label>' +
+                '<input type="text" name="notes" class="form-input" value="' + escapeHtml(c.notes || '') + '"></div>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" onclick="submitConsForm(\'/api/consumables/' + c.id + '\',\'PUT\')">保存</button>' +
+    '</form>';
+    openModal('编辑耗材', html);
+}
+
+// ========== 提交耗材表单 ==========
+function submitConsForm(url, method) {
+    var form = document.getElementById('cons-form');
+    var data = {
+        item_code: form.item_code.value.trim(),
+        item_name: form.item_name.value.trim(),
+        category: form.category.value.trim(),
+        specification: form.specification.value.trim(),
+        unit: form.unit.value.trim(),
+        min_stock: parseInt(form.min_stock.value) || 0,
+        location: form.location.value.trim(),
+        notes: form.notes.value.trim()
+    };
+    if (!data.item_code) { showToast('请输入耗材编号', 'error'); return; }
+    if (!data.item_name) { showToast('请输入耗材名称', 'error'); return; }
+
+    var fn = method === 'POST' ? apiPost : apiPut;
+    fn(url, data).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            closeModal();
+            loadConsumableList(consPage);
+            // 刷新类别下拉
+            apiGet('/api/consumables/categories').then(function(catRes) {
+                if (catRes.code !== 0) return;
+                var sel = document.getElementById('cons-category');
+                var current = sel.value;
+                sel.innerHTML = '<option value="">全部类别</option>';
+                (catRes.data || []).forEach(function(cat) {
+                    sel.innerHTML += '<option value="' + escapeHtml(cat) + '"' + (cat === current ? ' selected' : '') + '>' + escapeHtml(cat) + '</option>';
+                });
+            }).catch(function(){});
+        }
+    }).catch(function(){});
+}
+
+// ========== 删除耗材 ==========
+function deleteConsumable(id) {
+    if (!confirm('确定要删除该耗材吗？此操作不可恢复。')) return;
+    apiDelete('/api/consumables/' + id).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            loadConsumableList(consPage);
+        } else {
+            showToast(res.msg, 'error');
+        }
+    }).catch(function(){});
+}
+
+// ========== 入库表单 ==========
+function showStockInForm(id, name) {
+    // 先加载供应商列表
+    apiGet('/api/suppliers/all').then(function(res) {
+        allSuppliers = res.data || [];
+        renderStockInModal(id, name);
+    }).catch(function() {
+        allSuppliers = [];
+        renderStockInModal(id, name);
+    });
+}
+
+function renderStockInModal(id, name) {
+    var supplierOpts = '<option value="">请选择供应商</option>';
+    allSuppliers.forEach(function(s) {
+        supplierOpts += '<option value="' + s.id + '">' + escapeHtml(s.name) + '</option>';
+    });
+
+    var today = new Date().toISOString().split('T')[0];
+    var html = '<form id="stock-in-form">' +
+        '<p>耗材：<strong>' + escapeHtml(name) + '</strong></p>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>入库数量 <span class="required">*</span></label>' +
+                '<input type="number" name="quantity" class="form-input" min="1" required></div>' +
+            '<div class="form-group"><label>单价(元)</label>' +
+                '<input type="number" name="unit_price" class="form-input" step="0.01" min="0" value="0"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>供应商</label>' +
+                '<select name="supplier_id" class="form-input">' + supplierOpts + '</select></div>' +
+            '<div class="form-group"><label>批次号</label>' +
+                '<input type="text" name="batch_no" class="form-input"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>入库日期</label>' +
+                '<input type="date" name="in_date" class="form-input" value="' + today + '"></div>' +
+            '<div class="form-group"><label>备注</label>' +
+                '<input type="text" name="notes" class="form-input"></div>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" onclick="submitStockIn(' + id + ')">确认入库</button>' +
+    '</form>';
+    openModal('耗材入库', html);
+}
+
+function submitStockIn(id) {
+    var form = document.getElementById('stock-in-form');
+    var quantity = parseInt(form.quantity.value);
+    if (!quantity || quantity <= 0) { showToast('请输入有效的入库数量', 'error'); return; }
+    var data = {
+        quantity: quantity,
+        unit_price: parseFloat(form.unit_price.value) || 0,
+        supplier_id: form.supplier_id.value || null,
+        batch_no: form.batch_no.value.trim(),
+        in_date: form.in_date.value,
+        notes: form.notes.value.trim()
+    };
+    apiPost('/api/consumables/' + id + '/in', data).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            closeModal();
+            loadConsumableList(consPage);
+        }
+    }).catch(function(){});
+}
+
+// ========== 出库表单 ==========
+function showStockOutForm(id, name) {
+    var userOpts = '<option value="">请选择领用人</option>';
+    allUsers.forEach(function(u) {
+        userOpts += '<option value="' + u.id + '">' + escapeHtml(u.real_name) + '(' + escapeHtml(u.username) + ')</option>';
+    });
+    var deptOpts = '<option value="">请选择部门</option>';
+    allDepartments.forEach(function(d) {
+        deptOpts += '<option value="' + d.id + '">' + escapeHtml(d.name) + '</option>';
+    });
+
+    var today = new Date().toISOString().split('T')[0];
+    var html = '<form id="stock-out-form">' +
+        '<p>耗材：<strong>' + escapeHtml(name) + '</strong></p>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>出库数量 <span class="required">*</span></label>' +
+                '<input type="number" name="quantity" class="form-input" min="1" required></div>' +
+            '<div class="form-group"><label>用途</label>' +
+                '<input type="text" name="purpose" class="form-input" placeholder="如：日常办公、维修替换"></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>领用人</label>' +
+                '<select name="recipient_id" class="form-input">' + userOpts + '</select></div>' +
+            '<div class="form-group"><label>领用部门</label>' +
+                '<select name="department_id" class="form-input">' + deptOpts + '</select></div>' +
+        '</div>' +
+        '<div class="form-row">' +
+            '<div class="form-group"><label>出库日期</label>' +
+                '<input type="date" name="out_date" class="form-input" value="' + today + '"></div>' +
+            '<div class="form-group"><label>备注</label>' +
+                '<input type="text" name="notes" class="form-input"></div>' +
+        '</div>' +
+        '<button type="button" class="btn btn-primary" onclick="submitStockOut(' + id + ')">确认出库</button>' +
+    '</form>';
+    openModal('耗材出库', html);
+}
+
+function submitStockOut(id) {
+    var form = document.getElementById('stock-out-form');
+    var quantity = parseInt(form.quantity.value);
+    if (!quantity || quantity <= 0) { showToast('请输入有效的出库数量', 'error'); return; }
+    var data = {
+        quantity: quantity,
+        recipient_id: form.recipient_id.value || null,
+        department_id: form.department_id.value || null,
+        purpose: form.purpose.value.trim(),
+        out_date: form.out_date.value,
+        notes: form.notes.value.trim()
+    };
+    apiPost('/api/consumables/' + id + '/out', data).then(function(res) {
+        if (res.code === 0) {
+            showToast(res.msg);
+            closeModal();
+            loadConsumableList(consPage);
+        }
+    }).catch(function(){});
+}
+
+// ========== Tab2: 出入库记录 ==========
+function loadRecords(page) {
+    recPage = page || 1;
+    var params = new URLSearchParams();
+    params.set('page', recPage);
+    params.set('limit', 20);
+    var keyword = document.getElementById('rec-keyword').value.trim();
+    var type = document.getElementById('rec-type').value;
+    var dateFrom = document.getElementById('rec-date-from').value;
+    var dateTo = document.getElementById('rec-date-to').value;
+    if (keyword) params.set('keyword', keyword);
+    if (type) params.set('type', type);
+    if (dateFrom) params.set('date_from', dateFrom);
+    if (dateTo) params.set('date_to', dateTo);
+
+    apiGet('/api/consumables/records?' + params.toString()).then(function(res) {
+        var list = res.data || [];
+        var total = res.count || 0;
+        var tbody = document.getElementById('rec-list-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="9" class="text-center">暂无记录</td></tr>';
+            document.getElementById('rec-pagination').innerHTML = '';
+            return;
+        }
+        tbody.innerHTML = list.map(function(r) {
+            var typeTag = r.record_type === '入库'
+                ? '<span class="status-tag" style="background:#e6f7ff;color:#1890ff;">入库</span>'
+                : '<span class="status-tag" style="background:#fff1f0;color:#ff4d4f;">出库</span>';
+            var priceStr = r.record_type === '入库' ? (r.unit_price ? parseFloat(r.unit_price).toFixed(2) : '-') : '-';
+            var contactStr = r.record_type === '入库'
+                ? escapeHtml(r.supplier_name || '-')
+                : escapeHtml(r.recipient_name || '-');
+            var extraStr = r.record_type === '入库'
+                ? escapeHtml(r.batch_no || '-')
+                : escapeHtml((r.department_name || '') + (r.purpose ? ' / ' + r.purpose : '') || '-');
+            return '<tr>' +
+                '<td>' + escapeHtml(r.item_name || '-') + '</td>' +
+                '<td>' + typeTag + '</td>' +
+                '<td>' + r.quantity + '</td>' +
+                '<td>' + priceStr + '</td>' +
+                '<td>' + escapeHtml(r.operator_name || '-') + '</td>' +
+                '<td>' + contactStr + '</td>' +
+                '<td>' + extraStr + '</td>' +
+                '<td>' + escapeHtml(r.record_date || '-') + '</td>' +
+                '<td>' + escapeHtml(r.notes || '-') + '</td>' +
+            '</tr>';
+        }).join('');
+        renderPagination('rec-pagination', total, recPage, 20, 'loadRecords');
+    }).catch(function(){});
+}
+
+// ========== Tab3: 库存预警 ==========
+function loadAlerts() {
+    apiGet('/api/consumables/alerts').then(function(res) {
+        var list = res.data || [];
+        var container = document.getElementById('alerts-container');
+        if (list.length === 0) {
+            container.innerHTML = '<div style="padding:60px;text-align:center;">' +
+                '<i class="layui-icon layui-icon-ok-circle" style="font-size:48px;color:#52c41a;"></i>' +
+                '<p style="margin-top:16px;font-size:16px;color:#52c41a;">库存充足，暂无预警</p></div>';
+            return;
+        }
+        var html = '<div style="margin-bottom:12px;"><span class="status-tag" style="background:#fff1f0;color:#ff4d4f;">共 ' + list.length + ' 项库存预警</span></div>';
+        html += '<table class="data-table"><thead><tr>' +
+            '<th>编号</th><th>名称</th><th>类别</th><th>规格</th><th>单位</th>' +
+            '<th>当前库存</th><th>预警值</th><th>缺口</th><th>存放位置</th><th>操作</th>' +
+        '</tr></thead><tbody>';
+        list.forEach(function(c) {
+            var gap = c.min_stock - c.stock;
+            html += '<tr style="background:#fff1f0;">' +
+                '<td>' + escapeHtml(c.item_code) + '</td>' +
+                '<td><strong>' + escapeHtml(c.item_name) + '</strong></td>' +
+                '<td>' + escapeHtml(c.category || '-') + '</td>' +
+                '<td>' + escapeHtml(c.specification || '-') + '</td>' +
+                '<td>' + escapeHtml(c.unit || '-') + '</td>' +
+                '<td style="color:var(--danger);font-weight:bold;">' + c.stock + '</td>' +
+                '<td>' + c.min_stock + '</td>' +
+                '<td style="color:var(--danger);font-weight:bold;">' + (gap > 0 ? gap : 0) + '</td>' +
+                '<td>' + escapeHtml(c.location || '-') + '</td>' +
+                '<td><button class="btn btn-xs btn-success" onclick="showStockInForm(' + c.id + ',\'' + escapeHtml(c.item_name).replace(/'/g, "\\'") + '\')">入库</button></td>' +
+            '</tr>';
+        });
+        html += '</tbody></table>';
+        container.innerHTML = html;
+    }).catch(function(){});
+}
+
+function _escapeHtml(str) {
+    if (!str) return '';
+    var div = document.createElement('div');
+    div.appendChild(document.createTextNode(str));
+    return div.innerHTML;
+}
+if (typeof escapeHtml === 'undefined') { var escapeHtml = _escapeHtml; }
+</script>
+{% endblock %}

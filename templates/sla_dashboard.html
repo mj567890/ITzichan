@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>SLA 服务时效仪表板</h2>
+</div>
+
+<div class="tab-nav">
+    <button class="tab-btn active" onclick="switchSlaTab('overview')">总览</button>
+    <button class="tab-btn" onclick="switchSlaTab('config')">SLA配置</button>
+</div>
+
+<!-- 总览 -->
+<div id="tab-overview" class="tab-content active">
+    <div class="stats-cards" id="sla-summary-cards">
+        <div class="stat-card stat-card-blue">
+            <div class="stat-info"><span class="stat-number" id="sla-total">0</span><span class="stat-label">SLA工单总数</span></div>
+        </div>
+        <div class="stat-card stat-card-green">
+            <div class="stat-info"><span class="stat-number" id="sla-ontime">0</span><span class="stat-label">按时完成</span></div>
+        </div>
+        <div class="stat-card stat-card-orange">
+            <div class="stat-info"><span class="stat-number" id="sla-resp-timeout">0</span><span class="stat-label">响应超时</span></div>
+        </div>
+        <div class="stat-card stat-card-red">
+            <div class="stat-info"><span class="stat-number" id="sla-resolve-timeout">0</span><span class="stat-label">解决超时</span></div>
+        </div>
+    </div>
+
+    <div style="text-align:center;margin:16px 0;">
+        <span style="font-size:20px;font-weight:bold;">SLA达标率：</span>
+        <span id="sla-compliance" style="font-size:28px;font-weight:bold;color:#52c41a;">100%</span>
+    </div>
+
+    <div class="chart-row">
+        <div class="chart-box">
+            <div class="chart-title">按SLA等级统计</div>
+            <div class="chart-container" id="sla-level-chart"></div>
+        </div>
+        <div class="chart-box">
+            <div class="chart-title">已超时工单</div>
+            <table class="data-table" style="box-shadow:none;">
+                <thead><tr><th>报修单号</th><th>资产编号</th><th>报修人</th><th>响应截止</th><th>解决截止</th></tr></thead>
+                <tbody id="overdue-tbody"><tr><td colspan="5" class="text-center">加载中...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="chart-row">
+        <div class="chart-box" style="flex:1;">
+            <div class="chart-title">即将超时工单（24h内）</div>
+            <table class="data-table" style="box-shadow:none;">
+                <thead><tr><th>报修单号</th><th>资产编号</th><th>报修人</th><th>SLA等级</th><th>响应截止</th><th>解决截止</th><th>状态</th></tr></thead>
+                <tbody id="atrisk-tbody"><tr><td colspan="7" class="text-center">加载中...</td></tr></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- SLA配置 -->
+<div id="tab-config" class="tab-content" style="display:none;">
+    <div class="action-bar">
+        <button class="btn btn-primary" onclick="showAddSlaForm()">新增SLA等级</button>
+    </div>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>等级名称</th>
+                <th>响应时限(小时)</th>
+                <th>解决时限(小时)</th>
+                <th>标识颜色</th>
+                <th>排序</th>
+                <th>启用</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="sla-config-tbody">
+            <tr><td colspan="7" class="text-center">加载中...</td></tr>
+        </tbody>
+    </table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    loadSlaDashboard();
+});
+
+function switchSlaTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.style.display = 'none');
+    if (tab === 'overview') {
+        document.querySelector('.tab-btn:nth-child(1)').classList.add('active');
+        document.getElementById('tab-overview').style.display = '';
+        loadSlaDashboard();
+    } else {
+        document.querySelector('.tab-btn:nth-child(2)').classList.add('active');
+        document.getElementById('tab-config').style.display = '';
+        loadSlaConfig();
+    }
+}
+
+function loadSlaDashboard() {
+    fetch('/api/sla/dashboard').then(r => r.json()).then(res => {
+        if (res.code !== 0) return;
+        var d = res.data;
+        document.getElementById('sla-total').textContent = d.total;
+        document.getElementById('sla-ontime').textContent = d.on_time;
+        document.getElementById('sla-resp-timeout').textContent = d.resp_timeout;
+        document.getElementById('sla-resolve-timeout').textContent = d.resolve_timeout;
+        var compEl = document.getElementById('sla-compliance');
+        compEl.textContent = d.compliance_rate + '%';
+        compEl.style.color = d.compliance_rate >= 90 ? '#52c41a' : d.compliance_rate >= 70 ? '#fa8c16' : '#f5222d';
+
+        // 按等级统计图表
+        if (d.by_level && d.by_level.length > 0) {
+            var chart = echarts.init(document.getElementById('sla-level-chart'));
+            chart.setOption({
+                tooltip: { trigger: 'axis' },
+                legend: { data: ['按时完成', '超时'] },
+                xAxis: { type: 'category', data: d.by_level.map(l => l.sla_level) },
+                yAxis: { type: 'value' },
+                series: [
+                    { name: '按时完成', type: 'bar', stack: 'total', data: d.by_level.map(l => l.on_time), itemStyle: { color: '#52c41a' } },
+                    { name: '超时', type: 'bar', stack: 'total', data: d.by_level.map(l => l.timeout), itemStyle: { color: '#f5222d' } }
+                ]
+            });
+            window.addEventListener('resize', function() { chart.resize(); });
+        }
+
+        // 已超时表格
+        var overdueTbody = document.getElementById('overdue-tbody');
+        if (d.overdue.length === 0) {
+            overdueTbody.innerHTML = '<tr><td colspan="5" class="text-center" style="color:#52c41a;">无超时工单</td></tr>';
+        } else {
+            overdueTbody.innerHTML = d.overdue.map(r =>
+                `<tr style="background:#fff1f0;">
+                    <td>${r.repair_code}</td><td>${r.asset_code}</td><td>${r.applicant_name}</td>
+                    <td>${r.response_deadline ? r.response_deadline.substring(0,16) : '-'}</td>
+                    <td>${r.resolve_deadline ? r.resolve_deadline.substring(0,16) : '-'}</td>
+                </tr>`
+            ).join('');
+        }
+
+        // 即将超时表格
+        var atriskTbody = document.getElementById('atrisk-tbody');
+        if (d.at_risk.length === 0) {
+            atriskTbody.innerHTML = '<tr><td colspan="7" class="text-center" style="color:#52c41a;">无即将超时工单</td></tr>';
+        } else {
+            atriskTbody.innerHTML = d.at_risk.map(r =>
+                `<tr style="background:#fffbe6;">
+                    <td>${r.repair_code}</td><td>${r.asset_code}</td><td>${r.applicant_name}</td>
+                    <td>${r.sla_level || '-'}</td>
+                    <td>${r.response_deadline ? r.response_deadline.substring(0,16) : '-'}</td>
+                    <td>${r.resolve_deadline ? r.resolve_deadline.substring(0,16) : '-'}</td>
+                    <td><span class="status-tag status-${r.status}">${r.status}</span></td>
+                </tr>`
+            ).join('');
+        }
+    });
+}
+
+function loadSlaConfig() {
+    fetch('/api/sla/config').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var tbody = document.getElementById('sla-config-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center">暂无SLA配置</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(c =>
+            `<tr>
+                <td style="font-weight:bold;">${c.level}</td>
+                <td>${c.response_hours}h</td>
+                <td>${c.resolve_hours}h</td>
+                <td><span style="display:inline-block;width:20px;height:20px;background:${c.color};border-radius:3px;vertical-align:middle;"></span> ${c.color}</td>
+                <td>${c.sort_order}</td>
+                <td>${c.is_enabled ? '<span style="color:#52c41a;">启用</span>' : '<span style="color:#999;">禁用</span>'}</td>
+                <td>
+                    <button class="btn btn-xs btn-primary" onclick='showEditSlaForm(${JSON.stringify(c).replace(/\x27/g,"&#39;")})'>编辑</button>
+                    <button class="btn btn-xs btn-danger" onclick="deleteSlaConfig(${c.id})">删除</button>
+                </td>
+            </tr>`
+        ).join('');
+    });
+}
+
+function showAddSlaForm() {
+    var html = `<form id="sla-config-form">
+        <div class="form-group"><label>等级名称 <span class="required">*</span></label>
+            <input type="text" name="level" class="form-input" required placeholder="如：紧急、高、中、低"></div>
+        <div class="form-row">
+            <div class="form-group"><label>响应时限(小时)</label>
+                <input type="number" name="response_hours" class="form-input" value="4" min="0.5" step="0.5"></div>
+            <div class="form-group"><label>解决时限(小时)</label>
+                <input type="number" name="resolve_hours" class="form-input" value="24" min="1" step="1"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>标识颜色</label>
+                <input type="color" name="color" class="form-input" value="#1890ff"></div>
+            <div class="form-group"><label>排序</label>
+                <input type="number" name="sort_order" class="form-input" value="0"></div>
+        </div>
+        <div class="form-group"><label>启用</label>
+            <select name="is_enabled" class="form-input"><option value="1">启用</option><option value="0">禁用</option></select></div>
+        <button type="button" class="btn btn-primary btn-block" onclick="submitSlaConfig()">保存</button>
+    </form>`;
+    openModal('新增SLA等级', html);
+}
+
+function showEditSlaForm(c) {
+    var html = `<form id="sla-config-form">
+        <div class="form-group"><label>等级名称</label>
+            <input type="text" name="level" class="form-input" value="${c.level}" readonly style="background:#f5f5f5;"></div>
+        <div class="form-row">
+            <div class="form-group"><label>响应时限(小时)</label>
+                <input type="number" name="response_hours" class="form-input" value="${c.response_hours}" min="0.5" step="0.5"></div>
+            <div class="form-group"><label>解决时限(小时)</label>
+                <input type="number" name="resolve_hours" class="form-input" value="${c.resolve_hours}" min="1" step="1"></div>
+        </div>
+        <div class="form-row">
+            <div class="form-group"><label>标识颜色</label>
+                <input type="color" name="color" class="form-input" value="${c.color}"></div>
+            <div class="form-group"><label>排序</label>
+                <input type="number" name="sort_order" class="form-input" value="${c.sort_order}"></div>
+        </div>
+        <div class="form-group"><label>启用</label>
+            <select name="is_enabled" class="form-input">
+                <option value="1" ${c.is_enabled?'selected':''}>启用</option>
+                <option value="0" ${!c.is_enabled?'selected':''}>禁用</option>
+            </select></div>
+        <button type="button" class="btn btn-primary btn-block" onclick="submitSlaConfig()">保存</button>
+    </form>`;
+    openModal('编辑SLA等级', html);
+}
+
+function submitSlaConfig() {
+    var form = document.getElementById('sla-config-form');
+    var data = {
+        level: form.level.value,
+        response_hours: parseFloat(form.response_hours.value),
+        resolve_hours: parseFloat(form.resolve_hours.value),
+        color: form.color.value,
+        sort_order: parseInt(form.sort_order.value) || 0,
+        is_enabled: parseInt(form.is_enabled.value)
+    };
+    fetch('/api/sla/config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code === 0) { showToast(res.msg); closeModal(); loadSlaConfig(); }
+        else { showToast(res.msg, 'error'); }
+    });
+}
+
+function deleteSlaConfig(id) {
+    if (!confirm('确定删除该SLA配置？')) return;
+    fetch('/api/sla/config/' + id, { method: 'DELETE' }).then(r => r.json()).then(res => {
+        showToast(res.msg); loadSlaConfig();
+    });
+}
+</script>
+{% endblock %}

@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header">
+    <h2>字典管理</h2>
+</div>
+
+<div class="grid-2">
+    <!-- 左侧：字典类型列表 -->
+    <div class="card">
+        <div class="card-title">
+            字典类型
+            <button class="btn btn-xs btn-primary" style="float:right;" onclick="showAddDictType()">新增</button>
+        </div>
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>编码</th>
+                    <th>名称</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody id="dict-types-tbody">
+                <tr><td colspan="3" class="text-center">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- 右侧：字典项列表 -->
+    <div class="card">
+        <div class="card-title">
+            <span id="dict-items-title">字典项（请选择左侧类型）</span>
+            <button class="btn btn-xs btn-primary" style="float:right;display:none;" id="add-item-btn" onclick="showAddDictItem()">新增</button>
+        </div>
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>值</th>
+                    <th>排序</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody id="dict-items-tbody">
+                <tr><td colspan="4" class="text-center text-muted">请先选择左侧字典类型</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var selectedTypeId = null;
+var selectedTypeName = '';
+
+document.addEventListener('DOMContentLoaded', loadDictTypes);
+
+function loadDictTypes() {
+    fetch('/api/dict_types').then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var tbody = document.getElementById('dict-types-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="3" class="text-center">暂无类型</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(t => `
+            <tr style="cursor:pointer;" onclick="selectType(${t.id},'${t.type_name}')">
+                <td>${t.type_code}</td>
+                <td>${t.type_name}</td>
+                <td>
+                    <button class="btn btn-xs btn-primary" onclick="event.stopPropagation();selectType(${t.id},'${t.type_name}')">查看</button>
+                </td>
+            </tr>
+        `).join('');
+    });
+}
+
+function selectType(typeId, typeName) {
+    selectedTypeId = typeId;
+    selectedTypeName = typeName;
+    document.getElementById('dict-items-title').textContent = '字典项：' + typeName;
+    document.getElementById('add-item-btn').style.display = '';
+    loadDictItems();
+}
+
+function loadDictItems() {
+    if (!selectedTypeId) return;
+    fetch('/api/dict_items/' + selectedTypeId).then(r => r.json()).then(res => {
+        var list = res.data || [];
+        var tbody = document.getElementById('dict-items-tbody');
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center">暂无字典项</td></tr>';
+            return;
+        }
+        tbody.innerHTML = list.map(item => {
+            var statusHtml = item.enabled
+                ? '<span class="status-tag status-在用">启用</span>'
+                : '<span class="status-tag status-报废">禁用</span>';
+            return `<tr>
+                <td>${item.item_value}</td>
+                <td>${item.sort_order || 0}</td>
+                <td>${statusHtml}</td>
+                <td>
+                    <button class="btn btn-xs btn-outline" onclick='showEditDictItem(${JSON.stringify(item).replace(/'/g,"&#39;")})'>编辑</button>
+                    <button class="btn btn-xs btn-danger" onclick="deleteDictItem(${item.id})">删除</button>
+                </td>
+            </tr>`;
+        }).join('');
+    });
+}
+
+function showAddDictType() {
+    var html = `
+        <form id="dtype-form">
+            <div class="form-group"><label>字典编码 <span class="required">*</span></label>
+                <input type="text" name="type_code" class="form-input" required placeholder="如: fault_type"></div>
+            <div class="form-group"><label>字典名称 <span class="required">*</span></label>
+                <input type="text" name="type_name" class="form-input" required placeholder="如: 故障类型"></div>
+            <div class="form-group"><label>描述</label>
+                <input type="text" name="description" class="form-input"></div>
+            <button type="button" class="btn btn-primary" onclick="submitAddDictType()">添加</button>
+        </form>
+    `;
+    openModal('新增字典类型', html);
+}
+
+function submitAddDictType() {
+    var form = document.getElementById('dtype-form');
+    var data = {
+        type_code: form.type_code.value,
+        type_name: form.type_name.value,
+        description: form.description.value
+    };
+    fetch('/api/dict_types', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadDictTypes(); }
+    });
+}
+
+function showAddDictItem() {
+    var html = `
+        <form id="ditem-form">
+            <div class="form-group"><label>字典值 <span class="required">*</span></label>
+                <input type="text" name="item_value" class="form-input" required></div>
+            <div class="form-group"><label>排序号</label>
+                <input type="number" name="sort_order" class="form-input" value="0"></div>
+            <button type="button" class="btn btn-primary" onclick="submitAddDictItem()">添加</button>
+        </form>
+    `;
+    openModal('新增字典项 - ' + selectedTypeName, html);
+}
+
+function submitAddDictItem() {
+    var form = document.getElementById('ditem-form');
+    var data = {
+        type_id: selectedTypeId,
+        item_value: form.item_value.value,
+        sort_order: parseInt(form.sort_order.value) || 0
+    };
+    fetch('/api/dict_items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadDictItems(); }
+    });
+}
+
+function showEditDictItem(item) {
+    var html = `
+        <form id="ditem-form">
+            <div class="form-group"><label>字典值</label>
+                <input type="text" name="item_value" class="form-input" value="${item.item_value}"></div>
+            <div class="form-row">
+                <div class="form-group"><label>排序号</label>
+                    <input type="number" name="sort_order" class="form-input" value="${item.sort_order||0}"></div>
+                <div class="form-group"><label>状态</label>
+                    <select name="enabled" class="form-input">
+                        <option value="1" ${item.enabled?'selected':''}>启用</option>
+                        <option value="0" ${!item.enabled?'selected':''}>禁用</option>
+                    </select></div>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="submitEditDictItem(${item.id})">保存</button>
+        </form>
+    `;
+    openModal('编辑字典项', html);
+}
+
+function submitEditDictItem(itemId) {
+    var form = document.getElementById('ditem-form');
+    var data = {
+        item_value: form.item_value.value,
+        sort_order: parseInt(form.sort_order.value) || 0,
+        enabled: parseInt(form.enabled.value)
+    };
+    fetch('/api/dict_items/' + itemId, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+    }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); closeModal(); loadDictItems(); }
+    });
+}
+
+function deleteDictItem(itemId) {
+    if (!confirm('确定删除该字典项？')) return;
+    fetch('/api/dict_items/' + itemId, { method: 'DELETE' }).then(r => r.json()).then(res => {
+        if (res.code !== 0) { showToast(res.msg, 'error'); }
+        else { showToast(res.msg); loadDictItems(); }
+    });
+}
+</script>
+{% endblock %}
